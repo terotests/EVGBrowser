@@ -1280,6 +1280,7 @@ struct Options {
   std::string samples = "https://terotests.github.io/EVGBrowser/samples/";
   int frames = 0;
   int settleMs = 0;
+  bool errors = false;
 };
 
 static Options parseArgs(int argc, char** argv) {
@@ -1302,6 +1303,7 @@ static Options parseArgs(int argc, char** argv) {
     else if (a == "--samples") o.samples = next();
     else if (a == "--frames") o.frames = std::atoi(next().c_str());
     else if (a == "--settle") o.settleMs = std::atoi(next().c_str());
+    else if (a == "--errors") o.errors = true;
     else if (a == "--help" || a == "-h") {
       std::printf(
           "evg-browser [url ...] [options]   (each address in a tab)\n"
@@ -1313,7 +1315,9 @@ static Options parseArgs(int argc, char** argv) {
           "                           native JIT (EVG_JIT=1: register machine only)\n"
           "  --samples URL            where the sample pages are (default: the Pages demo)\n"
           "  --screenshot out.png     render headless once the page has loaded, then exit\n"
-          "  --settle MS              how long to wait for quiet before the screenshot\n");
+          "  --settle MS              how long to wait for quiet before the screenshot\n"
+          "  --errors                 with --screenshot: the list of what failed open in\n"
+          "                           the picture, and printed (kind, status, url, detail)\n");
       std::exit(0);
     } else if (o.url == "about:home" && !urlGiven) {
       o.url = a;
@@ -1710,6 +1714,10 @@ static int run(int argc, char** argv) {
       bool settled = idleSince != 0 && now - idleSince > (Uint64)std::max(400, opt.settleMs);
       bool timedOut = now - started > 130000;
       if (settled || timedOut || (opt.frames > 0 && frame >= opt.frames)) {
+        if (opt.errors) {
+          app->showErrors(true);
+          for (int i = 0; i < app->failureCount(); i++) std::printf("failed\t%s\n", app->failureAt(i).c_str());
+        }
         std::shared_ptr<EVGDisplayList> dl = app->display();
         painter.paint(dl, scale);
         int ok = 1, ow = 0, oh = 0;
