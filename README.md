@@ -27,7 +27,10 @@ packages the source uses into `vendor/ranger/` (`rgrc install -vendor`), at
 the revisions pinned in `ranger.json` / `ranger.lock`: `evg` and `image`
 from [terotests/evg](https://github.com/terotests/evg), `rangerdom` from
 [terotests/RangerDOM](https://github.com/terotests/RangerDOM), and what
-they bring (`cer` from terotests/componentengine, `zip`).
+they bring (`cer` from terotests/componentengine, `zip`). Every build
+checks `vendor/ranger` against `ranger.json` and installs it again when the
+pins changed (after a pull or a branch switch); `npm run deps` reinstalls it
+from scratch.
 `RANGER_DIR=/path/to/Ranger` uses that checkout's compiler instead, for
 trying a compiler change.
 
