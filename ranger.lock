@@ -21,8 +21,8 @@
     },
     "rangerdom": {
       "git": "https://github.com/terotests/RangerDOM.git",
-      "rev": "f8c502c842c70c6eb52db2d28f46cece5b33eb6c",
-      "sha256": "4404fed876cbccd98ae2a667513c35349ca517472923ff2a354e1c9e9fd570cb"
+      "rev": "6c2b6c1c5cfe7e45707270710c1cd971ae347892",
+      "sha256": "9d644e765779ce8514ea33925851e137c088543b4f25cf7e8c4293b66fc11f72"
     },
     "zip": {
       "git": "https://github.com/terotests/evg.git",
