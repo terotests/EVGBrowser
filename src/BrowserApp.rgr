@@ -134,8 +134,12 @@ class BrTab {
     def favPending:boolean false
     def layW:double 0.0
     def layH:double 0.0
+    def loadTotal:int 0
+    def failures:[string]
 
     Constructor () {
+        def l_failures:[string]
+        failures = l_failures
         def l_history:[BrHistoryEntry]
         history = l_history
         def l_requests:[BrRequest]
@@ -185,6 +189,14 @@ class BrowserApp extends EvgApp {
     def statusText:string ""
     def hovered:string ""
     def pressedId:string ""
+    ; the list of what failed, opened from the status line's badge: its
+    ; tree, laid out on its own and drawn over the page above the status
+    ; line (panelTop, panelH; panelH 0 when closed)
+    def errOpen:boolean false
+    def panelRoot:EVGElement (EVGElement.createDiv())
+    def panelList:EVGDisplayList (new EVGDisplayList())
+    def panelTop:double 0.0
+    def panelH:double 0.0
 
     ; --- the page ---
     def page:BrPage (new BrPage())
@@ -272,6 +284,13 @@ class BrowserApp extends EvgApp {
     ; the window size the tab's page was laid out for
     def layW:double 0.0
     def layH:double 0.0
+    ; --- what the page is still loading, and what failed ---
+    ; the requests made for this navigation (the tab's icon not counted);
+    ; those not answered yet are the ones in `open`
+    def loadTotal:int 0
+    ; "kind<TAB>status<TAB>url<TAB>detail": requests that failed, refused
+    ; ones (kind "blocked"), the page's console errors (kind "console")
+    def failures:[string]
 
     ; --- the tabs ---
     ; The fields above from addrText on are the shown tab's. A tab that is
@@ -295,6 +314,8 @@ class BrowserApp extends EvgApp {
         realmErrors = rr
         def rl:[string]
         realmLog = rl
+        def fl:[string]
+        failures = fl
         def sc:[string:string]
         sheetCache = sc
         frameSheet.parse((BrowserApp.frameCss()))
@@ -367,6 +388,8 @@ class BrowserApp extends EvgApp {
         t.favPending = favPending
         t.layW = layW
         t.layH = layH
+        t.loadTotal = loadTotal
+        t.failures = failures
     }
 
     fn loadTab:void (t:BrTab) {
@@ -431,6 +454,8 @@ class BrowserApp extends EvgApp {
         favPending = t.favPending
         layW = t.layW
         layH = t.layH
+        loadTotal = t.loadTotal
+        failures = t.failures
     }
 
     ; Make tab i the one the fields are, without anything else: for answers
@@ -552,6 +577,167 @@ class BrowserApp extends EvgApp {
         frameDirty = true
     }
 
+    ; --- what is loading, what failed ------------------------------------------
+
+    fn addFailure:void (kind:string status:int url:string detail:string) {
+        if ((array_length failures) >= 300) {
+            return
+        }
+        def d:string (BrowserApp.oneLine(detail))
+        push failures (kind + "\t" + (to_string status) + "\t" + url + "\t" + d)
+        frameDirty = true
+    }
+
+    sfn oneLine:string (s:string) {
+        def t:string s
+        if ((strlen t) > 300) {
+            t = (substring t 0 300)
+        }
+        def parts:[string] (strsplit t "\n")
+        def out:string (join parts " ")
+        def p2:[string] (strsplit out "\t")
+        return (join p2 " ")
+    }
+
+    ; The requests of this navigation not answered yet (the icon's not
+    ; counted), and those of one kind.
+    fn openCount:int (kind:string) {
+        def n:int 0
+        for open r:BrRequest i {
+            if ((r.kind == "image") && (r.url == favUrl)) {
+                continue
+            }
+            if ((kind == "") || (r.kind == kind)) {
+                n = (n + 1)
+            }
+        }
+        return n
+    }
+
+    ; The realm's part of loading: drawing the page the first time, then
+    ; running its scripts. "" when it has nothing of the loading left.
+    fn realmPhase:string () {
+        if ((realmState == "waiting") || (realmState == "ready")) {
+            if (page.hasScripts && ((page.scriptsReady()) == false)) {
+                return "odotetaan skriptejä"
+            }
+            return "odotetaan piirtoa"
+        }
+        if (realmState == "running") {
+            return "piirretään sivua"
+        }
+        if (realmState != "live") {
+            return ""
+        }
+        if (realmBusy && realmScripting) {
+            return "ajetaan skriptejä"
+        }
+        if (this.realmScriptsDue()) {
+            return "ajetaan skriptejä"
+        }
+        return ""
+    }
+
+    ; Whether the page is still loading anything: the document, its styles,
+    ; scripts, pictures, the page's own fetches, or the realm's first
+    ; render and script run.
+    fn pageBusy:boolean () {
+        if loading {
+            return true
+        }
+        if ((this.openCount("")) > 0) {
+            return true
+        }
+        return ((strlen (this.realmPhase())) > 0)
+    }
+
+    ; How far loading is, 0..100: the answered requests, and the realm's
+    ; first render and script run as one step each.
+    fn loadPercent:int () {
+        def total:int loadTotal
+        def pending:int (this.openCount(""))
+        def usesRealm:boolean ((realmState != "") && policy.domRender)
+        if usesRealm {
+            total = (total + 1)
+            if ((realmState == "waiting") || ((realmState == "ready") || (realmState == "running"))) {
+                pending = (pending + 1)
+            }
+            if page.hasScripts {
+                total = (total + 1)
+                if ((strlen (this.realmPhase())) > 0) {
+                    pending = (pending + 1)
+                }
+            }
+        }
+        if (total <= 0) {
+            if (this.pageBusy()) {
+                return 0
+            }
+            return 100
+        }
+        def done:int (total - pending)
+        if (done < 0) {
+            done = 0
+        }
+        return (to_int ((to_double (done * 100)) / (to_double total)))
+    }
+
+    ; The errors the badge counts: failed requests and the page's script
+    ; errors; refused requests are listed but not counted.
+    fn errorCount:int () {
+        def n:int 0
+        for failures f:string i {
+            if ((startsWith f "blocked\t") == false) {
+                n = (n + 1)
+            }
+        }
+        return n
+    }
+
+    fn blockedCount:int () {
+        return ((array_length failures) - (this.errorCount()))
+    }
+
+    fn kindPart:string (kind:string name:string) {
+        def c:int (this.openCount(kind))
+        if (c > 0) {
+            return (" · " + name + " " + (to_string c))
+        }
+        return ""
+    }
+
+    ; The list of what failed, opened or closed (the status line's badge
+    ; does this; for hosts and checks).
+    fn showErrors:void (on:boolean) {
+        errOpen = on
+        frameDirty = true
+    }
+
+    fn failureCount:int () {
+        return (array_length failures)
+    }
+
+    fn failureAt:string (i:int) {
+        return (itemAt failures i)
+    }
+
+    ; What is still loading, for the status line: "62 % · 5/13 · CSS 1 ·
+    ; JS 2 · kuvat 2 · ajetaan skriptejä".
+    fn loadSummary:string () {
+        def pending:int (this.openCount(""))
+        def s:string ((to_string (this.loadPercent())) + " %")
+        if (loadTotal > 0) {
+            s = (s + " · " + (to_string (loadTotal - pending)) + "/" + (to_string loadTotal))
+        }
+        s = (s + (this.kindPart("page" "sivu")) + (this.kindPart("css" "CSS")) + (this.kindPart("script" "JS")))
+        s = (s + (this.kindPart("image" "kuvat")) + (this.kindPart("data" "haut")))
+        def ph:string (this.realmPhase())
+        if ((strlen ph) > 0) {
+            s = (s + " · " + ph)
+        }
+        return s
+    }
+
     ; --- the tab's icon -------------------------------------------------------
 
     ; What a page's tab shows: its <link rel="icon">, else /favicon.ico.
@@ -589,7 +775,7 @@ class BrowserApp extends EvgApp {
         if ((url != favUrl) || (favState != "loading")) {
             return
         }
-        this.imageDone(url)
+        def asked:boolean (this.imageDone(url))
         frameDirty = true
         if ok {
             favState = "ok"
@@ -604,12 +790,21 @@ class BrowserApp extends EvgApp {
         favState = "failed"
     }
 
-    ; An icon's answer, for whichever tab asked.
-    fn iconEvent:void (url:string ok:boolean) {
+    ; A picture's answer, for whichever tab asked: it is no longer waited
+    ; for (a failed one is listed), and the tab's icon may be it.
+    fn imageEvent:void (url:string ok:boolean) {
         def back:int activeTab
         def i:int 0
         while (i < (array_length tabs)) {
             this.swapIn(i)
+            if ((url != favUrl) || (favState != "loading")) {
+                if (this.imageDone(url)) {
+                    frameDirty = true
+                    if (ok == false) {
+                        this.addFailure("image" 0 url "")
+                    }
+                }
+            }
             this.iconLoaded(url ok)
             i = (i + 1)
         }
@@ -807,6 +1002,8 @@ class BrowserApp extends EvgApp {
         navId = navSeq
         clear requests
         clear open
+        loadTotal = 0
+        clear failures
         addrText = (u.toString())
         addrFocused = false
         focusedFieldId = ""
@@ -856,6 +1053,8 @@ class BrowserApp extends EvgApp {
         r.nav = navId
         push requests r
         push open r
+        loadTotal = (loadTotal + 1)
+        frameDirty = true
     }
 
     ; --- the host's side of the queue ----------------------------------------
@@ -881,6 +1080,7 @@ class BrowserApp extends EvgApp {
         if (((array_length requests) == 0) && favPending) {
             favPending = false
             this.request("image" favUrl)
+            loadTotal = (loadTotal - 1)
         }
         if ((array_length requests) == 0) {
             ; the shown tab's first, then the others'
@@ -960,6 +1160,14 @@ class BrowserApp extends EvgApp {
         if (r.nav != navId) {
             return
         }
+        frameDirty = true
+        if ((status == 0) || (status >= 400)) {
+            def why:string ""
+            if (status == 0) {
+                why = body
+            }
+            this.addFailure(r.kind status r.url why)
+        }
         if (r.kind == "page") {
             this.pageArrived(r status finalUrl contentType body)
             return
@@ -979,6 +1187,8 @@ class BrowserApp extends EvgApp {
             if ((status >= 200) && (status < 300)) {
                 if ((strlen body) <= policy.maxScriptBytes) {
                     stext = body
+                } {
+                    this.addFailure("script" status r.url ("liian suuri: " + (to_string (strlen body)) + " merkkiä"))
                 }
             }
             page.deliverScript(r.url stext)
@@ -990,6 +1200,8 @@ class BrowserApp extends EvgApp {
             if ((status >= 200) && (status < 300)) {
                 if ((strlen body) <= policy.maxCssBytes) {
                     text = body
+                } {
+                    this.addFailure("css" status r.url ("liian suuri: " + (to_string (strlen body)) + " merkkiä"))
                 }
             }
             set sheetCache r.url text
@@ -1183,6 +1395,7 @@ class BrowserApp extends EvgApp {
             }
         }
         realmBusy = true
+        frameDirty = true
         return realmJob
     }
 
@@ -1316,6 +1529,8 @@ class BrowserApp extends EvgApp {
         if ((array_length realmErrors) < 20) {
             push realmErrors message
         }
+        this.addFailure("realm" 0 "" message)
+        frameDirty = true
     }
 
     ; The page as the realm has it now: its render tree (all of it, or what
@@ -1612,7 +1827,13 @@ class BrowserApp extends EvgApp {
                 if ((array_length realmErrors) < 20) {
                     push realmErrors (itemAt f 1)
                 }
+                this.addFailure("script-error" 0 "" (itemAt f 1))
                 continue
+            }
+            if ((tag == "console") && ((array_length f) >= 3)) {
+                if ((itemAt f 1) == "error") {
+                    this.addFailure("console" 0 "" (itemAt f 2))
+                }
             }
             if ((array_length realmLog) < 200) {
                 push realmLog line
@@ -1635,8 +1856,11 @@ class BrowserApp extends EvgApp {
             r.realmFetch = fetchId
             push requests r
             push open r
+            loadTotal = (loadTotal + 1)
+            frameDirty = true
             return
         }
+        this.addFailure("blocked" 0 (u.toString()) "estetty")
         def rec:string (RealmWire.put("" (to_string fetchId)))
         rec = (RealmWire.put(rec "0"))
         rec = (RealmWire.put(rec ""))
@@ -1714,7 +1938,7 @@ class BrowserApp extends EvgApp {
         dom.setImageSize(url w h)
         imagesDirty = true
         this.otherTabsImage(url w h true)
-        this.iconEvent(url true)
+        this.imageEvent(url true)
     }
 
     fn imageFailed:void (url:string) {
@@ -1722,7 +1946,7 @@ class BrowserApp extends EvgApp {
         dom.setImageSize(url 0.0 0.0)
         imagesDirty = true
         this.otherTabsImage(url 0.0 0.0 false)
-        this.iconEvent(url false)
+        this.imageEvent(url false)
     }
 
     ; A picture is the host's for every tab: the ones not shown learn its
@@ -1765,16 +1989,18 @@ class BrowserApp extends EvgApp {
         return false
     }
 
-    fn imageDone:void (url:string) {
+    ; The picture's request is answered: true when this tab had asked.
+    fn imageDone:boolean (url:string) {
         def i:int 0
         while (i < (array_length open)) {
             def r:BrRequest (itemAt open i)
             if ((r.url == url) && (r.kind == "image")) {
                 remove_index open i
-                return
+                return true
             }
             i = (i + 1)
         }
+        return false
     }
 
     ; --- the page tree --------------------------------------------------------
@@ -1997,6 +2223,14 @@ class BrowserApp extends EvgApp {
     ; --- EvgApp: the pointer -------------------------------------------------
 
     fn hitId:string (px:double py:double) {
+        if (errOpen && (panelH > 0.0)) {
+            this.ensureFrame()
+            if ((py >= panelTop) && (py < (panelTop + panelH))) {
+                lastHitX = px
+                def hp (new EVGHitTest())
+                return (hp.idAt(panelRoot px (py - panelTop)))
+            }
+        }
         if ((py < barH) || (py >= (pageH - statusH))) {
             lastHitX = px
             this.ensureFrame()
@@ -2061,6 +2295,16 @@ class BrowserApp extends EvgApp {
     }
 
     fn press:boolean (id:string) {
+        if (id == "st-err") {
+            errOpen = (errOpen == false)
+            frameDirty = true
+            return true
+        }
+        if (id == "err-close") {
+            errOpen = false
+            frameDirty = true
+            return true
+        }
         if (id == "tab-new") {
             this.newTab("about:home")
             return true
@@ -2709,6 +2953,9 @@ class BrowserApp extends EvgApp {
         if (name == "add") {
             return "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"
         }
+        if (name == "warn") {
+            return "M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"
+        }
         if (name == "loading") {
             ; three quarters of a ring
             return "M12 2a10 10 0 1 0 10 10h-2.5A7.5 7.5 0 1 1 12 4.5z"
@@ -2765,6 +3012,27 @@ class BrowserApp extends EvgApp {
         s = (s + ".status { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; padding: 0px 12px; background-color: #f6f7f9; width: 100%; border-top: 1px solid #e1e4e8; }")
         s = (s + ".status-t { font-size: 12px; color: #5f6368; white-space: pre; }")
         s = (s + ".status-busy { color: #0b57d0; }")
+        s = (s + ".status-main { flex-grow: 1; flex-shrink: 1; width: 10px; overflow: hidden; text-overflow: ellipsis; }")
+        s = (s + ".st-spin { width: 14px; height: 14px; flex-shrink: 0; margin-right: 6px; }")
+        s = (s + ".st-load { font-size: 12px; color: #0b57d0; white-space: pre; flex-shrink: 0; margin-left: 8px; }")
+        s = (s + ".st-done { font-size: 12px; color: #8a8f98; white-space: pre; flex-shrink: 0; margin-left: 8px; }")
+        s = (s + ".prog { width: 90px; height: 4px; border-radius: 2px; background-color: #d6dde8; flex-shrink: 0; margin-left: 10px; display: flex; flex-direction: row; }")
+        s = (s + ".prog-fill { height: 4px; border-radius: 2px; background-color: #0b57d0; }")
+        s = (s + ".st-err { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; column-gap: 4px; height: 18px; padding: 0px 8px; border-radius: 9px; background-color: #fce8e6; flex-shrink: 0; margin-left: 10px; cursor: pointer; }")
+        s = (s + ".st-err:hover { background-color: #f9d2cd; }")
+        s = (s + ".st-err-t { font-size: 12px; color: #b3261e; white-space: pre; }")
+        s = (s + ".st-blk { background-color: #eceff3; }")
+        s = (s + ".st-blk:hover { background-color: #dde2ea; }")
+        s = (s + ".st-blk-t { font-size: 12px; color: #5f6368; white-space: pre; }")
+        s = (s + ".st-ico { width: 12px; height: 12px; }")
+        s = (s + ".panel { display: flex; flex-direction: column; background-color: #ffffff; border-top: 1px solid #c7ccd4; }")
+        s = (s + ".panel-h { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; height: 28px; padding: 0px 6px 0px 12px; background-color: #f6f7f9; border-bottom: 1px solid #e1e4e8; width: 100%; }")
+        s = (s + ".panel-ht { flex-grow: 1; flex-shrink: 1; width: 10px; font-size: 12px; color: #1f1f1f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }")
+        s = (s + ".row { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; column-gap: 8px; height: 20px; padding: 0px 12px; width: 100%; }")
+        s = (s + ".row-k { width: 64px; flex-shrink: 0; font-size: 11px; color: #b3261e; white-space: nowrap; overflow: hidden; }")
+        s = (s + ".row-kb { color: #5f6368; }")
+        s = (s + ".row-s { width: 34px; flex-shrink: 0; font-size: 11px; color: #5f6368; white-space: nowrap; }")
+        s = (s + ".row-t { flex-grow: 1; flex-shrink: 1; width: 10px; font-size: 11px; color: #1f1f1f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }")
         s = (s + "@media (pointer: coarse) { .btn { width: 44px; height: 44px; border-radius: 22px; padding: 10px; } .ico { width: 24px; height: 24px; } .addr { height: 44px; border-radius: 22px; } .chip { width: 34px; height: 34px; border-radius: 17px; padding: 9px; } .addr-t { font-size: 16px; } .addr-rest { font-size: 16px; } .addr-hint { font-size: 16px; } }")
         return s
     }
@@ -3001,13 +3269,7 @@ class BrowserApp extends EvgApp {
         def status (EVGElement.createDiv())
         status.className = "status"
         status.setAttribute("height" ((CssParser.fmt(statusH)) + "px"))
-        def stt (EVGElement.createSpan())
-        stt.className = "status-t"
-        if loading {
-            stt.className = "status-t status-busy"
-        }
-        stt.textContent = (this.statusLine())
-        status.addChild(stt)
+        this.buildStatus(status)
         root.addChild(status)
         frameSheet.applyTreeIn(root "" pageW pageH coarse)
         def lay (new EVGLayout())
@@ -3019,7 +3281,232 @@ class BrowserApp extends EvgApp {
         dl.build(root)
         frameRoot = root
         frameList = dl
+        this.buildPanel()
         frameDirty = false
+    }
+
+    ; The status line: what the pointer's link or the page is, then while
+    ; the page loads a bar and what it still waits for, and a badge with
+    ; the number of errors that opens their list.
+    fn buildStatus:void (status:EVGElement) {
+        def busy:boolean (this.pageBusy())
+        if (busy && hasPage) {
+            status.addChild((BrowserApp.iconEl("loading" "st-spin" "#0b57d0")))
+        }
+        def stt (EVGElement.createSpan())
+        stt.className = "status-t status-main"
+        if loading {
+            stt.className = "status-t status-main status-busy"
+        }
+        stt.textContent = (this.statusLine())
+        status.addChild(stt)
+        if (hasPage && (page.url.isWeb())) {
+            if busy {
+                def pct:int (this.loadPercent())
+                def track (EVGElement.createDiv())
+                track.className = "prog"
+                def fill (EVGElement.createDiv())
+                fill.className = "prog-fill"
+                fill.setAttribute("width" ((CssParser.fmt(((to_double pct) * 0.9))) + "px"))
+                track.addChild(fill)
+                status.addChild(track)
+                def lt (EVGElement.createSpan())
+                lt.className = "st-load"
+                lt.textContent = (this.loadSummary())
+                status.addChild(lt)
+            } {
+                if ((loadTotal > 0) && (pageW >= 520.0)) {
+                    def dt (EVGElement.createSpan())
+                    dt.className = "st-done"
+                    dt.textContent = ("valmis · " + (to_string loadTotal) + " pyyntöä")
+                    status.addChild(dt)
+                }
+            }
+        }
+        def errs:int (this.errorCount())
+        def blocked:int (this.blockedCount())
+        if ((errs > 0) || (blocked > 0)) {
+            def b (EVGElement.createDiv())
+            b.id = "st-err"
+            def bt (EVGElement.createSpan())
+            if (errs > 0) {
+                b.className = "st-err"
+                b.addChild((BrowserApp.iconEl("warn" "st-ico" "#b3261e")))
+                bt.className = "st-err-t"
+                if (errs == 1) {
+                    bt.textContent = "1 virhe"
+                } {
+                    bt.textContent = ((to_string errs) + " virhettä")
+                }
+                if ((blocked > 0) && (pageW >= 520.0)) {
+                    bt.textContent = (bt.textContent + " · " + (to_string blocked) + " estetty")
+                }
+            } {
+                b.className = "st-err st-blk"
+                bt.className = "st-blk-t"
+                bt.textContent = ((to_string blocked) + " estetty")
+            }
+            if (hovered == "st-err") {
+                b.isHovered = true
+            }
+            b.addChild(bt)
+            status.addChild(b)
+        }
+    }
+
+    sfn kindName:string (kind:string) {
+        if (kind == "page") {
+            return "sivu"
+        }
+        if (kind == "css") {
+            return "CSS"
+        }
+        if (kind == "script") {
+            return "JS"
+        }
+        if (kind == "image") {
+            return "kuva"
+        }
+        if (kind == "data") {
+            return "haku"
+        }
+        if (kind == "blocked") {
+            return "estetty"
+        }
+        if (kind == "script-error") {
+            return "JS-virhe"
+        }
+        if (kind == "console") {
+            return "konsoli"
+        }
+        if (kind == "realm") {
+            return "skriptit"
+        }
+        return kind
+    }
+
+    fn panelRow:EVGElement (f:string) {
+        def parts:[string] (strsplit f "\t")
+        def kind:string (itemAt parts 0)
+        def st:string (itemAt parts 1)
+        def url:string ""
+        def detail:string ""
+        if ((array_length parts) > 2) {
+            url = (itemAt parts 2)
+        }
+        if ((array_length parts) > 3) {
+            detail = (itemAt parts 3)
+        }
+        def row (EVGElement.createDiv())
+        row.className = "row"
+        def k (EVGElement.createSpan())
+        k.className = "row-k"
+        if (kind == "blocked") {
+            k.className = "row-k row-kb"
+        }
+        k.textContent = (BrowserApp.kindName(kind))
+        row.addChild(k)
+        def sp (EVGElement.createSpan())
+        sp.className = "row-s"
+        if (st != "0") {
+            sp.textContent = st
+        } {
+            sp.textContent = ""
+        }
+        row.addChild(sp)
+        def t (EVGElement.createSpan())
+        t.className = "row-t"
+        def text:string url
+        if ((strlen detail) > 0) {
+            if ((strlen text) > 0) {
+                text = (text + "  " + detail)
+            } {
+                text = detail
+            }
+        }
+        t.textContent = text
+        row.addChild(t)
+        return row
+    }
+
+    ; The list of what failed, over the page above the status line: the
+    ; errors first, then what was refused, as many as fit.
+    fn buildPanel:void () {
+        panelH = 0.0
+        if (errOpen == false) {
+            return
+        }
+        def n:int (array_length failures)
+        def maxH:double ((this.pageHeight()) * 0.6)
+        def rows:int n
+        if (rows < 1) {
+            rows = 1
+        }
+        def h:double (30.0 + ((to_double rows) * 20.0) + 6.0)
+        if (h > maxH) {
+            h = maxH
+        }
+        def fit:int (to_int ((h - 36.0) / 20.0))
+        if (fit < 1) {
+            fit = 1
+        }
+        def root (EVGElement.createDiv())
+        root.className = "panel"
+        root.setAttribute("width" ((CssParser.fmt(pageW)) + "px"))
+        root.setAttribute("height" ((CssParser.fmt(h)) + "px"))
+        def head (EVGElement.createDiv())
+        head.className = "panel-h"
+        def ht (EVGElement.createSpan())
+        ht.className = "panel-ht"
+        def title:string ("Virheet " + (to_string (this.errorCount())) + " · estetty " + (to_string (this.blockedCount())))
+        if (n > fit) {
+            title = (title + " · näytetään " + (to_string fit) + "/" + (to_string n))
+        }
+        ht.textContent = title
+        head.addChild(ht)
+        def x (EVGElement.createDiv())
+        x.id = "err-close"
+        x.className = "tabx"
+        if (hovered == "err-close") {
+            x.isHovered = true
+        }
+        x.addChild((BrowserApp.iconEl("close" "tabx-ico" "#474747")))
+        head.addChild(x)
+        root.addChild(head)
+        if (n == 0) {
+            def none (EVGElement.createDiv())
+            none.className = "row"
+            def nt (EVGElement.createSpan())
+            nt.className = "row-t"
+            nt.textContent = "Ei virheitä."
+            none.addChild(nt)
+            root.addChild(none)
+        }
+        def shown:int 0
+        for failures f:string i {
+            if ((shown < fit) && ((startsWith f "blocked\t") == false)) {
+                root.addChild((this.panelRow(f)))
+                shown = (shown + 1)
+            }
+        }
+        for failures f2:string j {
+            if ((shown < fit) && (startsWith f2 "blocked\t")) {
+                root.addChild((this.panelRow(f2)))
+                shown = (shown + 1)
+            }
+        }
+        frameSheet.applyTreeIn(root "" pageW h coarse)
+        def lay (new EVGLayout())
+        lay.setPageSize(pageW h)
+        lay.layout(root)
+        def dl (new EVGDisplayList())
+        dl.setTextEngine((lay.getTextEngine()))
+        dl.build(root)
+        panelTop = ((pageH - statusH) - h)
+        dl.offsetBy(0.0 panelTop)
+        panelRoot = root
+        panelList = dl
+        panelH = h
     }
 
     ; The address being edited: the characters that fit around the caret,
@@ -3201,6 +3688,9 @@ class BrowserApp extends EvgApp {
         out.appendFrom(frameList)
         if hasPage {
             out.appendFrom(pageList)
+        }
+        if (errOpen && (panelH > 0.0)) {
+            out.appendFrom(panelList)
         }
         return out
     }
