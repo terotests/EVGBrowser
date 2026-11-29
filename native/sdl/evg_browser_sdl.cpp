@@ -1669,6 +1669,8 @@ static int run(int argc, char** argv) {
       // <dir>/<ms>.png (to see a slow load as the user sees it)
       static const char* snaps = std::getenv("EVG_SNAPS");
       static double lastSnap = -1000;
+      static bool snapsDir = snaps && std::system(("mkdir -p '" + std::string(snaps) + "'").c_str()) == 0;
+      (void)snapsDir;
       if (snaps && traceMs() - lastSnap >= 500) {
         lastSnap = traceMs();
         SDL_Surface* shot = SDL_RenderReadPixels(ren, nullptr);
