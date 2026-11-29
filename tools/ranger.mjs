@@ -16,6 +16,7 @@
 // ../domjson, as they do in a Ranger checkout: two links in vendor/ranger
 // give them that layout (linkRangerDom).
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,6 +55,38 @@ function fetchCompiler() {
   fs.writeFileSync(path.join(RANGER, "package.json"), '{ "type": "commonjs" }\n');
 }
 
+// vendor/ranger as ranger.json pins it. The compiler reads a package from
+// vendor/ranger/<name> whenever that directory exists, and `rgrc install
+// -vendor` leaves an existing directory alone when the revision is already in
+// its cache (~/.cache/ranger), so after a pull or a branch switch an old copy
+// could stay. vendor/ranger/.pins holds a hash of the ranger.json it was
+// installed from; when ranger.json differs (or `force`), vendor/ranger is
+// removed and installed again. A package patched by hand in vendor/ranger is
+// kept as long as ranger.json does not change.
+const VENDOR = path.join(ROOT, "vendor", "ranger");
+const PINS = path.join(VENDOR, ".pins");
+
+function pinsHash() {
+  return crypto.createHash("sha256").update(fs.readFileSync(path.join(ROOT, "ranger.json"))).digest("hex");
+}
+
+export function syncPackages(force = false) {
+  const want = pinsHash();
+  let have = "";
+  try { have = fs.readFileSync(PINS, "utf8").trim(); } catch (_) {}
+  if (!force && have === want) return;
+  const installer = path.join(ROOT, "node_modules", "ranger-compiler", "dist", "rgrc.js");
+  if (!fs.existsSync(installer)) {
+    console.error("ranger-compiler not found in node_modules — run npm install.");
+    process.exit(1);
+  }
+  console.error(have ? "==> ranger.json changed: vendor/ranger installed again" : "==> vendor/ranger installed");
+  fs.rmSync(VENDOR, { recursive: true, force: true });
+  // stdout goes to stderr: build.sh reads this script's stdout as a path
+  execFileSync(process.execPath, [installer, "install", "-vendor"], { cwd: ROOT, stdio: ["ignore", 2, 2] });
+  fs.writeFileSync(PINS, want + "\n");
+}
+
 // vendor/ranger/lib/evg -> ../evg and vendor/ranger/rangerdom/domjson -> json
 function link(target, at) {
   try {
@@ -72,6 +105,7 @@ export function linkRangerDom() {
 }
 
 export function requireToolchain() {
+  syncPackages();
   if (!fs.existsSync(path.join(rangerPackage("evg"), "ranger.json")) || !fs.existsSync(path.join(rangerPackage("rangerdom"), "view"))) {
     console.error("Ranger packages not found in vendor/ranger — run npm install (or npx rgrc install -vendor).");
     process.exit(1);
@@ -94,5 +128,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (process.argv[2] === "rgrc") {
     requireToolchain();
     console.log(RGRC);
+  } else if (process.argv[2] === "deps") {
+    // npm install / npm run deps: vendor/ranger from scratch
+    syncPackages(true);
+    linkRangerDom();
   }
 }

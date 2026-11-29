@@ -12,8 +12,8 @@
     "serve": "node web/build.mjs && node tools/serve.mjs",
     "sdl": "native/sdl/build.sh",
     "sdl:run": "native/sdl/build.sh && build/evg-browser",
-    "postinstall": "rgrc install -vendor",
-    "deps": "rgrc install -vendor"
+    "postinstall": "node tools/ranger.mjs deps",
+    "deps": "node tools/ranger.mjs deps"
   },
   "devDependencies": {
     "ranger-compiler": "4.0.2"
