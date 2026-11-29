@@ -3,30 +3,30 @@
   "packages": {
     "cer": {
       "git": "https://github.com/terotests/componentengine.git",
-      "rev": "f2061e1dba260d2792272b0d7c5f6984b1121e63",
+      "rev": "1685b24e650a51e087954db4eb96c14c2bd8a3c8",
       "subdir": "cer",
-      "sha256": "40ebab66b58d6261470cd8880837721fde5bf23667e3b40a26726440ff9d7434"
+      "sha256": "eb39e1a7cb35c9e5e110dbecbea054a7080a6b5c5dd667d51209ca18f88ac244"
     },
     "evg": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "383ebe066d004d98cc55952af3a37427e1aea609",
+      "rev": "281e2ff03f4be19e5776dfdca5779d8acb04e8c3",
       "subdir": "storm",
-      "sha256": "033558e87654f220397cd004be446f4f932d2245e26666bedb4bdf0306a47789"
+      "sha256": "29245412c8ca54634dc29e9e986a8c4665590de076e8279c6a7038ffe8f01a36"
     },
     "image": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "383ebe066d004d98cc55952af3a37427e1aea609",
+      "rev": "281e2ff03f4be19e5776dfdca5779d8acb04e8c3",
       "subdir": "image",
       "sha256": "d1e8f4eb74447acc47f3c675a13e937ce59b3e6bb232096eb9a91cadce6c80f3"
     },
     "rangerdom": {
       "git": "https://github.com/terotests/RangerDOM.git",
-      "rev": "ac74eb9588615c2f1266a1b92e1ec672026862cb",
-      "sha256": "e906a379dcb7daae3a02686ac3c112a8c8ff4ee8c698b5d44c66d4884ecd3208"
+      "rev": "4943911fec9f824c48b246f87f3fc8871f4289fb",
+      "sha256": "20014cfd0323b1a1db77721c970c18bd4c520c1e8fa0a13cba1d28048deff052"
     },
     "zip": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "383ebe066d004d98cc55952af3a37427e1aea609",
+      "rev": "281e2ff03f4be19e5776dfdca5779d8acb04e8c3",
       "subdir": "zip",
       "sha256": "c9a617acbc94bddbc56eac40ed9947815f1398eb0890fd2932f5d1b5e810a625"
     }

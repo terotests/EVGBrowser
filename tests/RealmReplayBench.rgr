@@ -1,0 +1,68 @@
+; SPDX-License-Identifier: AGPL-3.0-or-later
+; Replays saved realm requests (EVG_REALM_SAVE) in order on one PageRealm,
+; as the SDL host's realm child runs them, and times each one.
+;   rgrc -l=cpp tests/RealmReplayBench.rgr -d=build/cpp -o=realm_replay.cpp
+;   <bin> <dir> <first> <last> [slow ms to print, 30] [profile from request n, 0 none]
+;         [a script file in dir: its value printed after the last request]
+Import "../src/js/PageRealm.rgr"
+
+class RealmReplayBench {
+    sfn main:void () {
+        def dir:string (shell_arg 0)
+        def first:int (unwrap (str2int (shell_arg 1)))
+        def last:int (unwrap (str2int (shell_arg 2)))
+        def slow:double 30.0
+        if ((shell_arg_cnt) > 3) {
+            slow = (to_double (unwrap (str2int (shell_arg 3))))
+        }
+        def profFrom:int 0
+        if ((shell_arg_cnt) > 4) {
+            profFrom = (unwrap (str2int (shell_arg 4)))
+        }
+        def realm (new PageRealm())
+        def i:int first
+        def total:double 0.0
+        while (i <= last) {
+            def name:string ("realm-" + (to_string i) + ".txt")
+            def req@(optional):string (read_file dir name)
+            if (null? req) {
+                print ("missing " + name)
+                return
+            }
+            if ((profFrom > 0) && (i == profFrom)) {
+                realm.realm.engine.vm.prof_on = true
+            }
+            def t0:double (wall_clock_ms)
+            def ans:string (realm.handle((unwrap req)))
+            def dt:double ((wall_clock_ms) - t0)
+            total = (total + dt)
+            if (dt >= slow) {
+                print (name + " " + (to_string (strlen (unwrap req))) + " B -> " + (to_string (strlen ans)) + " B in " + (to_string dt) + " ms")
+            }
+            i = (i + 1)
+        }
+        print ("total " + (to_string total) + " ms")
+        for realm.realm.errors e:string ei {
+            print ("error: " + e)
+        }
+        if ((shell_arg_cnt) > 5) {
+            def probe@(optional):string (read_file dir (shell_arg 5))
+            if (!null? probe) {
+                print ("probe: " + (realm.realm.value((unwrap probe))))
+            }
+        }
+        if (profFrom > 0) {
+            def vm (realm.realm.engine.vm)
+            def k:int 0
+            while (k < (array_length vm.prof_self)) {
+                def ps:double (itemAt vm.prof_self k)
+                def pi:double (itemAt vm.prof_incl k)
+                if ((ps > 20.0) || (pi > 200.0)) {
+                    def pr (itemAt vm.protos k)
+                    print ("  self " + (to_string (to_int ps)) + " incl " + (to_string (to_int pi)) + " " + pr.name + " @" + (to_string pr.src_start) + "-" + (to_string pr.src_end))
+                }
+                k = (k + 1)
+            }
+        }
+    }
+}

@@ -57,6 +57,7 @@ extern char** environ;
 #endif
 
 #include <algorithm>
+#include <sstream>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -1084,8 +1085,11 @@ class RealmProcess {
   std::string exe;
   // a step's limit; starting runs all of the page's scripts (a React
   // bundle of 700 KB takes 10-15 s on CEr, yle.fi's front page about
-  // 40 s), so it gets a longer one
-  double limitMs = 8000;
+  // 40 s), so it gets a longer one. A step over the limit ends the realm
+  // and the page stops answering, so the limit is for a script that never
+  // returns, not for a slow one: reui.io's first step after hydration
+  // (next-themes restyling the page) took 13 s, and 8 s left it dead.
+  double limitMs = 30000;
   double startLimitMs = 120000;
 
   bool available() const {
@@ -1517,10 +1521,37 @@ static int run(int argc, char** argv) {
     if (f.empty()) SDL_StopTextInput(win); else SDL_StartTextInput(win);
   };
 
+  // EVG_INPUT="<ms> <hover|click|wheel> <x> <y>;..." replays input at
+  // those times after start (headless checks of menus and scrolling);
+  // EVG_TIMEOUT=<ms> how long a headless run may take (130 s)
+  struct Scripted { Uint64 at; std::string what; double x, y; };
+  std::vector<Scripted> script;
+  if (const char* in = std::getenv("EVG_INPUT")) {
+    std::stringstream ss(in);
+    std::string item;
+    while (std::getline(ss, item, ';')) {
+      Scripted sc{0, "", 0, 0};
+      std::stringstream is(item);
+      is >> sc.at >> sc.what >> sc.x >> sc.y;
+      if (!sc.what.empty()) script.push_back(sc);
+    }
+  }
+  size_t scriptAt = 0;
+  Uint64 headlessLimit = 130000;
+  if (const char* t = std::getenv("EVG_TIMEOUT")) headlessLimit = (Uint64)std::atoll(t);
+
   pump();
   int failures = 0;
   while (!quit) {
    try {
+    while (scriptAt < script.size() && SDL_GetTicks() - started >= script[scriptAt].at) {
+      const Scripted& sc = script[scriptAt++];
+      trace("input %s %.0f,%.0f", sc.what.c_str(), sc.x, sc.y);
+      if (sc.what == "hover") host->hoverAt(sc.x, sc.y);
+      else if (sc.what == "click") { host->hoverAt(sc.x, sc.y); host->pressAt(sc.x, sc.y); host->releasePress(); }
+      else if (sc.what == "wheel") { host->hoverAt(sc.x, sc.y); host->wheel(sc.y > 0 ? 300 : -300); }
+      dirty = true;
+    }
     SDL_Event e;
     bool got = SDL_WaitEventTimeout(&e, dirty ? 1 : 16);
     while (got) {
@@ -1705,14 +1736,14 @@ static int run(int argc, char** argv) {
     if (headless) {
       // a screenshot once nothing is loading and nothing has moved for a
       // while — or after --frames frames, whichever comes first
-      bool quiet = net.busy() == 0 && !app->isLoading() && app->pendingRequests() == 0 && !realm.busy() && !app->realmJobPending();
+      bool quiet = scriptAt >= script.size() && net.busy() == 0 && !app->isLoading() && app->pendingRequests() == 0 && !realm.busy() && !app->realmJobPending();
       if (quiet) {
         if (idleSince == 0) idleSince = now;
       } else {
         idleSince = 0;
       }
       bool settled = idleSince != 0 && now - idleSince > (Uint64)std::max(400, opt.settleMs);
-      bool timedOut = now - started > 130000;
+      bool timedOut = now - started > headlessLimit;
       if (settled || timedOut || (opt.frames > 0 && frame >= opt.frames)) {
         if (opt.errors) {
           app->showErrors(true);
