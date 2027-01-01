@@ -1068,7 +1068,9 @@ static int realmMain() {
   realm->jit = 1;
   if (const char* j = getenv("EVG_JIT")) realm->jit = atoi(j);
   // EVG_RX: RangerDOM's style in Rust (PageRealm.rx): 1 the rules matched
-  // there, 2 the computed styles and render nodes too; off by default
+  // there, 2 the computed styles and render nodes too, 3 as 2 on a page of
+  // enough elements (the default), 0 off
+  realm->rx = 3;
   if (const char* x = getenv("EVG_RX")) realm->rx = atoi(x);
   realm->base.assign(evgRealmBase, evgRealmBaseSize);
   const double t0 = traceMs();
@@ -1396,8 +1398,9 @@ static Options parseArgs(int argc, char** argv) {
           "  --jit                    page scripts on CEr's register machine with its\n"
           "                           native JIT (by default the register machine only;\n"
           "                           EVG_JIT=0 the stack machine)\n"
-          "  EVG_RX=1 / EVG_RX=2      RangerDOM's style in Rust: the rules matched there /\n"
-          "                           the computed styles and render nodes too\n"
+          "  EVG_RX=0 / 1 / 2         RangerDOM's style in Rust: off / the rules matched\n"
+          "                           there / the computed styles and render nodes too\n"
+          "                           (by default as 2 on a page of 700 elements or more)\n"
           "  --samples URL            where the sample pages are (default: the Pages demo)\n"
           "  --screenshot out.png     render headless once the page has loaded, then exit\n"
           "  --settle MS              how long to wait for quiet before the screenshot\n"

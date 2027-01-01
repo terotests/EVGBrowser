@@ -46,7 +46,9 @@ class PageRealm {
     def jit:int 0
     ; RangerDOM's style in Rust (DomStyle, realmstyle/): 0 off, 1 the
     ; rules matched in Rust (__webdom.rsx), 2 the computed styles and
-    ; render nodes too (__webdom.rx); the SDL host sets it from EVG_RX
+    ; render nodes too (__webdom.rx), 3 as 2 once the page has enough
+    ; elements to gain by it (__webdom.rxAuto); the SDL host's is 3, or
+    ; EVG_RX. (C++ build only, see RealmCheck)
     def rx:int 0
     def style:RealmStyle (RealmStyle.new_())
     ; the page's markup and style sheets read in Rust (HtmlParse,
@@ -133,7 +135,10 @@ class PageRealm {
                 }
             }
             realm.open(html url width height)
-            if (rx > 0) {
+            if (rx == 3) {
+                realm.exec("__webdom.rxAuto(true)")
+            }
+            if ((rx > 0) && (rx < 3)) {
                 realm.exec("__webdom.rsx(true)")
                 if (rx > 1) {
                     realm.exec("__webdom.rx(true)")
