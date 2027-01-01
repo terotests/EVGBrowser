@@ -4,6 +4,7 @@
 ;   rgrc -l=cpp tests/RealmReplayBench.rgr -d=build/cpp -o=realm_replay.cpp
 ;   <bin> <dir> <first> <last> [slow ms to print, 30] [profile from request n, 0 none]
 ;         [a script file in dir: its value printed after the last request]
+;   EVG_JIT / EVG_RX as the SDL host reads them: PageRealm.jit, PageRealm.rx
 Import "../src/js/PageRealm.rgr"
 
 class RealmReplayBench {
@@ -20,6 +21,8 @@ class RealmReplayBench {
             profFrom = (unwrap (str2int (shell_arg 4)))
         }
         def realm (new PageRealm())
+        realm.jit = (PageRealm.envInt("EVG_JIT"))
+        realm.rx = (PageRealm.envInt("EVG_RX"))
         def i:int first
         def total:double 0.0
         while (i <= last) {
@@ -65,4 +68,5 @@ class RealmReplayBench {
             }
         }
     }
+
 }

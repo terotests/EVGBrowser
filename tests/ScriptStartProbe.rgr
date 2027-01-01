@@ -22,6 +22,8 @@ class ScriptStartProbe {
             def job:int (app.takeRealmJob())
             if (app.realmRequestIsStart()) {
                 realm = (new PageRealm())
+                realm.jit = (PageRealm.envInt("EVG_JIT"))
+                realm.rx = (PageRealm.envInt("EVG_RX"))
             }
             def req:string (app.realmRequest())
             print ("  realm request " + (to_string (strlen req)) + " bytes")

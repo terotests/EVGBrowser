@@ -57,6 +57,10 @@ if (cpp) {
     // the stack machine, the register machine, and the register machine
     // with CEr's native JIT (PageRealm.jit, evg-browser --jit)
     for (const jit of ["0", "1", "2"]) run(path.join(ROOT, "build/cpp/realm_check"), [jit]);
+    // and with RangerDOM's style in Rust (PageRealm.rx, EVG_RX=2)
+    process.env.EVG_RX = "2";
+    run(path.join(ROOT, "build/cpp/realm_check"), ["1"]);
+    delete process.env.EVG_RX;
   }
 } else {
   compile(["-es6", "tests/ParseCheck.rgr", "-d=build", "-o=parse_check.js", "-nodecli"]);
