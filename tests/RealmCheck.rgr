@@ -424,6 +424,22 @@ class RealmCheck {
         def gb:string (this.halfWay(3 gr))
         this.check("style in Rust: on once the page is large" ((this.pageEval("String(__webdom.rx())")) == "true"))
         this.check("and the page is the same" ((ga == gb) && ((indexOf ga "rgb(0,0,170)") >= 0)))
+        ; a sheet large enough to stay in the host: a class, an inserted
+        ; rule and a rule above its subject reach the page the same way
+        def big:string ":root{--k:#0a0}.on b{color:#00a}@media (min-width:1px){.m{padding:2px 4px}}@media (max-width:1px){.m{padding:50px}}"
+        def bi:int 0
+        while (bi < 700) {
+            big = (big + ".u" + (to_string bi) + ">i~b{margin:1px 2px;color:var(--k)}")
+            bi = (bi + 1)
+        }
+        def lg:string ("<style>" + big + "</style><div class='m u3'><i>a</i><b>b</b></div><p class=u9><i>c</i><b>d</b></p><script>setTimeout(function () { document.querySelector('p').className = 'on'; }, 50); setTimeout(function () { var s = document.querySelector('style').sheet; s.insertRule('p{background:#a00}', s.cssRules.length); }, 300);</script>")
+        def la:string (this.halfWay(0 lg))
+        def lb:string (this.halfWay(2 lg))
+        this.check("a large sheet stays in the host" ((this.pageEval("String(__webdom.lzStat().sheets)")) == "1"))
+        if (la != lb) {
+            print ("  webapi.js:\n" + la + "  rx:\n" + lb)
+        }
+        this.check("and its page is the same" ((la == lb) && ((indexOf la "rgb(0,0,170)") >= 0) && ((indexOf la "rgb(170,0,0)") >= 0)))
     }
 
     fn run:void () {
