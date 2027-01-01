@@ -1400,7 +1400,7 @@ static Options parseArgs(int argc, char** argv) {
           "                           EVG_JIT=0 the stack machine)\n"
           "  EVG_RX=0 / 1 / 2         RangerDOM's style in Rust: off / the rules matched\n"
           "                           there / the computed styles and render nodes too\n"
-          "                           (by default as 2 on a page of 700 elements or more)\n"
+          "                           (by default as 2 on a page of 400 elements or more)\n"
           "  --samples URL            where the sample pages are (default: the Pages demo)\n"
           "  --screenshot out.png     render headless once the page has loaded, then exit\n"
           "  --settle MS              how long to wait for quiet before the screenshot\n"

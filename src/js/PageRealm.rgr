@@ -134,6 +134,10 @@ class PageRealm {
                     realm.exec("__webdom.rhtmlCheck(true); __webdom.rcssCheck(true)")
                 }
             }
+            if ((markup == 1) && (rx > 0)) {
+                ; (sheets read before RX comes on stay in the host too)
+                realm.exec("__webdom.rcssKeep(true)")
+            }
             realm.open(html url width height)
             if (rx == 3) {
                 realm.exec("__webdom.rxAuto(true)")
