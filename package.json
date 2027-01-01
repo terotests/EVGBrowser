@@ -16,6 +16,6 @@
     "deps": "node tools/ranger.mjs deps"
   },
   "devDependencies": {
-    "ranger-compiler": "4.0.2"
+    "ranger-compiler": "4.3.2"
   }
 }
