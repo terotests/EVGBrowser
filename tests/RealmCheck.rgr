@@ -14,6 +14,9 @@ class RealmCheck {
     def realmJob:int -1
     ; CEr's machine for the pages (PageRealm.jit): the first argument
     def jit:int 0
+    ; the realms are made before the start request, from `base`
+    def ahead:boolean false
+    def base:string ""
 
     fn check:void (name:string ok:boolean) {
         if ok {
@@ -33,6 +36,11 @@ class RealmCheck {
                 realm = (new PageRealm())
                 realm.jit = jit
                 realm.rx = (PageRealm.envInt("EVG_RX"))
+                if ahead {
+                    realm.base = base
+                    realm.getReady()
+                    this.check("the realm is ready before the page" (realm.ahead && realm.realm.prepared))
+                }
             }
             realmJob = job
             app.realmResult(job (realm.handle((app.realmRequest()))))
@@ -159,6 +167,21 @@ class RealmCheck {
         a6.tick(60.0)
         this.drive(a6)
         this.checkText("timer after 120 ms" a6 "myöhemmin")
+    }
+
+    ; a realm made before its page (PageRealm.getReady), from a set-up
+    ; realm's text or without one: the page is as in a new realm, and the
+    ; next page's realm has nothing of this one
+    fn madeAhead:void () {
+        ahead = true
+        def app:BrowserApp (this.open("<p id=a>x</p><script>window.mine = 1; Array.prototype.mine = 2; document.getElementById('a').textContent = 'uusi';</script>"))
+        this.checkText("a realm made ahead runs the page" app "uusi")
+        base = (PageRealm.savedRealm())
+        this.check("a set-up realm is saved as text" ((strlen base) > 1000000))
+        def b:BrowserApp (this.open("<p id=b>y</p><script>document.getElementById('b').textContent = [typeof mine, typeof [].mine, document.getElementById('a'), performance.now() < 20000].join(' ');</script>"))
+        this.checkText("one from the text too, with nothing of the page before" b "undefined undefined  true")
+        ahead = false
+        base = ""
     }
 
     ; fetch goes through the browser, under its allowlist
@@ -319,6 +342,7 @@ class RealmCheck {
 
     fn run:void () {
         this.basics()
+        this.madeAhead()
         this.fetching()
         this.react()
         this.view()

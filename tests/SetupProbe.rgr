@@ -1,0 +1,39 @@
+; SPDX-License-Identifier: AGPL-3.0-or-later
+; What a new realm costs before its page (ms): the engine, the scripts
+; (prelude.js, webapi.js, host.js), a snapshot of the result and an engine
+; restored from it.
+;   node .deps/ranger/dist/rgrc.js -l=cpp tests/SetupProbe.rgr -d=build/cpp -o=setup_probe.cpp
+;   g++ -std=c++17 -O2 -Ibuild/cpp build/cpp/setup_probe.cpp -pthread -o build/setup_probe
+;   build/setup_probe [times]
+Import "../src/js/PageRealm.rgr"
+
+class SetupProbe {
+    sfn main:void () {
+        def n:int 3
+        if ((shell_arg_cnt) > 0) {
+            n = (unwrap (str2int (shell_arg 0)))
+        }
+        def i:int 0
+        while (i < n) {
+            def t0:double (wall_clock_ms)
+            def r (new DomRealm())
+            r.engine.vm.regs = true
+            def t1:double (wall_clock_ms)
+            r.exec((DomScripts.prelude()))
+            def t2:double (wall_clock_ms)
+            def src:string (DomScripts.webapi())
+            def t3:double (wall_clock_ms)
+            r.exec(src)
+            def t4:double (wall_clock_ms)
+            r.exec((DomScripts.host()))
+            def t5:double (wall_clock_ms)
+            def snap:string (r.engine.snapshot())
+            def t6:double (wall_clock_ms)
+            def e2 (Engine.from_snapshot(snap))
+            def t7:double (wall_clock_ms)
+            print ("engine " + (to_string (t1 - t0)) + " prelude " + (to_string (t2 - t1)) + " source text " + (to_string (t3 - t2)) + " webapi " + (to_string (t4 - t3)) + " host " + (to_string (t5 - t4)))
+            print ("snapshot " + (to_string (t6 - t5)) + ", " + (to_string (strlen snap)) + " B; restore " + (to_string (t7 - t6)) + " error '" + e2.error + "' " + (e2.eval("typeof __page + document")))
+            i = (i + 1)
+        }
+    }
+}

@@ -12,12 +12,22 @@
 
 importScripts("./evg_realm.js");
 
-let realm = null;
+// the realm the page will run in, set up before the page is there (the
+// browser starts this worker ahead of the page, main.js)
+let realm = new self.EvgRealm.PageRealm();
+let used = false;
+try {
+  realm.getReady();
+} catch (_) {
+  realm = new self.EvgRealm.PageRealm();
+}
 
 self.onmessage = (e) => {
   const m = e.data;
   try {
-    if (m.start || !realm) realm = new self.EvgRealm.PageRealm();
+    // (a page never runs in a realm another one was in)
+    if (m.start && used) realm = new self.EvgRealm.PageRealm();
+    used = true;
     const answer = realm.handle(m.request);
     self.postMessage({ job: m.job, ok: true, answer });
   } catch (err) {

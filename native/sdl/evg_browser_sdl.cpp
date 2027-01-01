@@ -46,6 +46,7 @@
 #include "third_party/nanosvgrast.h"
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -999,6 +1000,20 @@ class SdlPainter {
 // new child. A request that takes too long kills the child, and a script
 // that overflows the stack takes down only the child; the page stays as it
 // was. The child has no window and makes no requests.
+//
+// A child sets its realm up before it reads anything (PageRealm.getReady), so
+// the browser keeps one started ahead (RealmProcess::keepSpare): the next page
+// takes that child and finds the realm ready. Every page still has a child of
+// its own, and nothing of one page is in another's. The set-up realm is in
+// the program as text (evgRealmBase, a CEr snapshot build.sh writes with this
+// binary's --realm-base and links in): about 30 ms to read, where running
+// webapi.js takes 250 ms. Without one (size 0) the scripts are run.
+}  // namespace evgsdl
+
+extern const char evgRealmBase[];
+extern const unsigned long evgRealmBaseSize;
+
+namespace evgsdl {
 
 static void putField(std::string& out, const std::string& v) {
   out += std::to_string(v.size());
@@ -1055,6 +1070,10 @@ static int realmMain() {
   // EVG_RX: RangerDOM's style in Rust (PageRealm.rx): 1 the rules matched
   // there, 2 the computed styles and render nodes too; off by default
   if (const char* x = getenv("EVG_RX")) realm->rx = atoi(x);
+  realm->base.assign(evgRealmBase, evgRealmBaseSize);
+  const double t0 = traceMs();
+  realm->getReady();
+  trace("realm ready in %.0f ms", traceMs() - t0);
   std::string request;
   // EVG_REALM_SAVE=<dir>: each request as <dir>/realm-<n>.txt, for
   // tests/RealmStartBench.rgr
@@ -1068,6 +1087,31 @@ static int realmMain() {
   }
 #endif
   return 0;
+}
+
+// --realm-base <file>: a set-up realm as a C++ file that defines
+// evgRealmBase (build.sh). The text is ASCII (CEr's snapshot.rs).
+static int realmBaseMain(const char* file) {
+  const std::string text = PageRealm::savedRealm();
+  if (text.empty()) return 1;
+  std::ofstream f(file, std::ios::binary);
+  f << "// written by evg-browser --realm-base\n"
+    << "extern const char evgRealmBase[];\nextern const unsigned long evgRealmBaseSize;\n"
+    << "const unsigned long evgRealmBaseSize = " << text.size() << "ul;\nconst char evgRealmBase[] =\n\"";
+  size_t col = 0;
+  for (unsigned char c : text) {
+    if (c == '\n') f << "\\n";
+    else if (c == '"' || c == '\\' || c == '?') f << '\\' << c;
+    else if (c < 32 || c > 126) {
+      char o[8];
+      std::snprintf(o, sizeof o, "\\%03o", c);
+      f << o;
+    } else f << c;
+    if (++col % 4000 == 0) f << "\"\n\"";
+  }
+  f << "\";\n";
+  f.close();
+  return f ? 0 : 1;
 }
 
 static std::string selfPath(const char* argv0) {
@@ -1111,9 +1155,18 @@ class RealmProcess {
 
   void send(int jobId, bool start, bool longJob, const std::string& request) {
 #ifndef _WIN32
-    if (start || pid <= 0) {
+    if (start || page.pid <= 0) {
       stop();
-      if (!spawn()) return;
+      // the one started ahead, when it is there and still runs
+      int status = 0;
+      if (spare.pid > 0 && ::waitpid(spare.pid, &status, WNOHANG) == 0) {
+        page = spare;
+        spare = Child();
+      } else {
+        if (spare.pid > 0) spare.pid = -1;  // (it ended, and was waited for)
+        end(spare);
+        if (!spawn(page)) return;
+      }
     }
     joinAll();
     trace("realm send job %d%s %zu B", jobId, start ? " (start)" : "", request.size());
@@ -1128,7 +1181,7 @@ class RealmProcess {
     }
     std::string payload;
     putField(payload, request);
-    int toChild = toFd, fromChild = fromFd;
+    int toChild = page.toFd, fromChild = page.fromFd;
     // one thread writes the request and one reads the answer, so a large
     // page cannot fill a pipe with nobody draining the other end
     writer = std::thread([toChild, payload] { writeAll(toChild, payload); });
@@ -1177,33 +1230,40 @@ class RealmProcess {
 #endif
   }
 
+  // Starts the next page's child when there is none: at the browser's start,
+  // and whenever the page shown has settled (not while it loads, when its own
+  // realm and pictures want the processor).
+  void keepSpare() {
+#ifndef _WIN32
+    if (spare.pid <= 0 && !spareFailed) spareFailed = !spawn(spare);
+#endif
+  }
+
   void stop() {
 #ifndef _WIN32
-    if (pid > 0) {
-      ::kill(pid, SIGKILL);
-      int status = 0;
-      ::waitpid(pid, &status, 0);
-      pid = -1;
-    }
-    joinAll();
-    if (toFd >= 0) ::close(toFd);
-    if (fromFd >= 0) ::close(fromFd);
-    toFd = fromFd = -1;
+    end(page);
     job = -1;
 #endif
   }
 
-  ~RealmProcess() { stop(); }
+  ~RealmProcess() {
+    stop();
+#ifndef _WIN32
+    end(spare);
+#endif
+  }
 
  private:
 #ifndef _WIN32
-  pid_t pid = -1;
-#else
-  int pid = -1;
+  struct Child {
+    pid_t pid = -1;
+    int toFd = -1, fromFd = -1;
+  };
+  Child page, spare;
+  bool spareFailed = false;
 #endif
   int job = -1;
   bool jobStart = false;
-  int toFd = -1, fromFd = -1;
   Uint64 started = 0;
   std::thread writer, reader;
   std::mutex mu;
@@ -1216,7 +1276,19 @@ class RealmProcess {
   }
 
 #ifndef _WIN32
-  bool spawn() {
+  void end(Child& c) {
+    if (c.pid > 0) {
+      ::kill(c.pid, SIGKILL);
+      int status = 0;
+      ::waitpid(c.pid, &status, 0);
+    }
+    if (&c == &page) joinAll();
+    if (c.toFd >= 0) ::close(c.toFd);
+    if (c.fromFd >= 0) ::close(c.fromFd);
+    c = Child();
+  }
+
+  bool spawn(Child& c) {
     int in[2], out[2];
     if (::pipe(in) != 0) return false;
     if (::pipe(out) != 0) {
@@ -1224,12 +1296,12 @@ class RealmProcess {
       ::close(in[1]);
       return false;
     }
+    // (two children can run at once: neither keeps the other's pipes open)
+    for (int fd : {in[0], in[1], out[0], out[1]}) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, in[0], 0);
     posix_spawn_file_actions_adddup2(&fa, out[1], 1);
-    posix_spawn_file_actions_addclose(&fa, in[1]);
-    posix_spawn_file_actions_addclose(&fa, out[0]);
     char* args[] = {(char*)exe.c_str(), (char*)"--realm", nullptr};
     pid_t p = -1;
     int rc = posix_spawn(&p, exe.c_str(), &fa, nullptr, args, environ);
@@ -1241,9 +1313,9 @@ class RealmProcess {
       ::close(out[0]);
       return false;
     }
-    pid = p;
-    toFd = in[1];
-    fromFd = out[0];
+    c.pid = p;
+    c.toFd = in[1];
+    c.fromFd = out[0];
     return true;
   }
 #endif
@@ -1346,6 +1418,12 @@ static int run(int argc, char** argv) {
   Options opt = parseArgs(argc, argv);
   bool headless = !opt.screenshot.empty();
 
+  // page scripts run in a child process of this binary (--realm); the first
+  // page's gets ready while the window opens and the page is fetched
+  RealmProcess realm;
+  realm.exe = selfPath(argv[0]);
+  if (realm.available()) realm.keepSpare();
+
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
     return 1;
@@ -1411,9 +1489,6 @@ static int run(int argc, char** argv) {
   };
   // the sample pages that ship with the web demo, where Pages publishes them
   app->setSamplesBase(opt.samples);
-  // page scripts run in a child process of this binary (--realm)
-  RealmProcess realm;
-  realm.exe = selfPath(argv[0]);
   app->setScriptsEnabled(opt.scripts && realm.available());
   app->setDomRender(realm.available());
   if (opt.open || std::getenv("EVG_OPEN")) app->setAllowlistEnabled(false);
@@ -1742,11 +1817,15 @@ static int run(int argc, char** argv) {
       }
     }
 
+    // (endless CSS animations apart)
+    const bool pageQuiet = net.busy() == 0 && !app->isLoading() && app->pendingRequests() == 0 && ((!realm.busy() && !app->realmJobPending()) || app->realmOnlyAnimates());
+    if (pageQuiet && !headless && realm.available()) realm.keepSpare();
+
     if (headless) {
       // a screenshot once nothing is loading and nothing has moved for a
       // while (endless CSS animations apart) — or after --frames frames,
       // whichever comes first
-      bool quiet = scriptAt >= script.size() && net.busy() == 0 && !app->isLoading() && app->pendingRequests() == 0 && ((!realm.busy() && !app->realmJobPending()) || app->realmOnlyAnimates());
+      bool quiet = scriptAt >= script.size() && pageQuiet;
       if (quiet) {
         if (idleSince == 0) idleSince = now;
       } else {
@@ -1812,6 +1891,9 @@ int main(int argc, char** argv) {
   __g_argc = argc;
   __g_argv = argv;
   if (argc > 1 && std::string(argv[1]) == "--realm") return evgsdl::realmMain();
+#ifndef _WIN32
+  if (argc > 2 && std::string(argv[1]) == "--realm-base") return evgsdl::realmBaseMain(argv[2]);
+#endif
 #ifndef _WIN32
   signal(SIGPIPE, SIG_IGN);  // a killed realm must not take the browser with it
 #endif

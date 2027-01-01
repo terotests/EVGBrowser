@@ -55,17 +55,57 @@ class PageRealm {
     def markup:int 1
     ; the page's generation the last render was of
     def lastGen:string ""
+    ; `realm` is set up and has had no page (ahead): the next start's
+    def ahead:boolean false
+    ; a set-up realm's text (DomRealm.saved), which new realms are made
+    ; from in 30 ms instead of 250; "" when the host has none
+    def base:string ""
+
+    ; A realm with its own scripts run, and no page yet. Each page gets a
+    ; new one: nothing of an earlier page is in it.
+    fn newRealm:void () {
+        ; (the first page's is the one made with this object)
+        if realm.prepared {
+            realm = (new DomRealm())
+        }
+        started = false
+        realm.restore(base)
+        ; (after the restore, which makes a new engine)
+        if (jit > 0) {
+            realm.engine.vm.regs = true
+        }
+        if (jit > 1) {
+            realm.engine.vm.jit_on = true
+        }
+        realm.setup()
+    }
+
+    ; The next page's realm made before the page is there, while the host
+    ; has nothing else for this to do (`jit` and `base` set first).
+    fn getReady:void () {
+        if (ahead || started) {
+            return
+        }
+        this.newRealm()
+        ahead = true
+    }
+
+    ; A set-up realm as text, for `base` (the SDL host's build writes it
+    ; into the program)
+    sfn savedRealm:string () {
+        def r (new DomRealm())
+        r.setup()
+        return (r.saved())
+    }
 
     fn handle:string (request:string) {
         def w (new RealmWire(request))
         def kind:string (w.next())
         if (kind == "start") {
-            realm = (new DomRealm())
-            if (jit > 0) {
-                realm.engine.vm.regs = true
-            }
-            if (jit > 1) {
-                realm.engine.vm.jit_on = true
+            if ahead {
+                ahead = false
+            } {
+                this.newRealm()
             }
             def url:string (w.next())
             def html:string (w.next())
