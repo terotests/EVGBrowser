@@ -3,9 +3,9 @@
   "packages": {
     "cer": {
       "git": "https://github.com/terotests/componentengine.git",
-      "rev": "1bbf50808c84b0d9e8cb1c0724c8054d4e43d70c",
+      "rev": "2894ce7a61c3a93410f366bfb3c2abdd9b11fec6",
       "subdir": "cer",
-      "sha256": "7aa8674acdf45b583d1e47e47facaf58a10abc5ae1eb4e99fa7cfdf60bce0097"
+      "sha256": "e4e1588f8d6d1981d12cb39082121c42841d3a9dff65d6db0f3746faf39bd62d"
     },
     "evg": {
       "git": "https://github.com/terotests/evg.git",
@@ -21,8 +21,8 @@
     },
     "rangerdom": {
       "git": "https://github.com/terotests/RangerDOM.git",
-      "rev": "400b624bdf7339296ada023f8b8275449128917a",
-      "sha256": "adb668f15e521778799f236c8eea6638d7ea2d2bda9af729780a1ed53ccd05ea"
+      "rev": "37836070a0063448930a8d92466113f4bc5087ba",
+      "sha256": "d831562f0df5242c62262a42facccb4f28e4986a5fce013cda5cbad969c2fc93"
     },
     "zip": {
       "git": "https://github.com/terotests/evg.git",

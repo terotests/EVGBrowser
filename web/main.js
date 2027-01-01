@@ -147,14 +147,13 @@ function newWorker() {
 }
 
 function keepSpareWorker() {
-  if (!spareWorker && realmBusy < 0 && !app.realmJobPending() && !app.isLoading() && app.pendingRequests() === 0) spareWorker = newWorker();
+  const idle = (realmBusy < 0 && !app.realmJobPending()) || app.realmOnlyAnimates();
+  if (realmWorker && !spareWorker && idle && !app.isLoading() && app.pendingRequests() === 0) spareWorker = newWorker();
 }
 
 function runRealm() {
-  if (!app.realmJobPending()) {
-    if (realmWorker) keepSpareWorker();
-    return;
-  }
+  keepSpareWorker();
+  if (!app.realmJobPending()) return;
   const job = app.takeRealmJob();
   const start = app.realmRequestIsStart();
   const long = app.realmRequestIsLong();
@@ -382,6 +381,7 @@ ime.addEventListener("blur", () => {
 async function start() {
   const proxy = params.get("proxy") || (await detectProxy());
   fetchText = createFetcher({ proxy });
+  spareWorker = newWorker();
   const w = Math.max(280, stage.clientWidth), h = Math.max(320, stage.clientHeight);
   host.startAt(w, h, coarse, params.get("url") || "about:home");
   new ResizeObserver(resize).observe(stage);

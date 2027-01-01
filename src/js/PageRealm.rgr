@@ -28,7 +28,9 @@
 ;
 ; The answer: "ok" render (the render tree, "" when it did not change)
 ; messages (lines: open\turl\ttarget, fetch\tid\turl, error\ttext,
-; console\tlevel\ttext) dueIn (ms, -1 for no timer) title summary.
+; console\tlevel\ttext) dueIn (ms, -1 for no timer) title summary endless
+; ("1": the page moves only by CSS animations that never end, and no timer
+; of its own is due within 400 ms).
 ; ==============================================================================
 
 Import "pkg:rangerdom/src/DomRealm.rgr"
@@ -213,6 +215,7 @@ class PageRealm {
         out = (RealmWire.put(out (to_string (realm.dueIn()))))
         out = (RealmWire.put(out (realm.title())))
         out = (RealmWire.put(out (realm.summary())))
+        out = (RealmWire.put(out (realm.eval("__endless(400) ? '1' : ''"))))
         return out
     }
 

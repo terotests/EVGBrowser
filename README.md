@@ -221,8 +221,17 @@ scripts run as classic ones, so a bundle that imports nothing runs.
 | `src/RealmWire.rgr` | the requests and answers as text; the host carries them unread |
 | `src/js/PageRealm.rgr` | the realm's side: RangerDOM's `DomRealm` behind the requests |
 | `src/BrowserApp.rgr` | `showRender` / `domViewport`: the realm's render tree through `DomPage`; input to the page |
-| `web/realm-worker.js` | the Worker; `evg_realm.js` is loaded only when a page has scripts |
-| `native/sdl/evg_browser_sdl.cpp` | `RealmProcess`: `evg-browser --realm`, one per page, killed on timeout |
+| `web/realm-worker.js` | the Worker; one per page, the next page's started ahead |
+| `native/sdl/evg_browser_sdl.cpp` | `RealmProcess`: `evg-browser --realm`, one per page, the next page's started ahead, killed on timeout |
+| `tests/SetupProbe.rgr` | what a realm costs before its page, and a restored one |
+
+A realm costs the same before every page: the engine and webapi.js, about
+250 ms on the desktop and 1-2 s on the web. So the next page's realm is made
+ahead (`PageRealm.getReady`): with the browser, and again when the page shown
+has settled. On the desktop `native/sdl/build.sh` also runs these scripts
+once and links the result into the binary as text (a CEr heap snapshot,
+`--realm-base`), from which a realm is ready in about 30 ms. Each page still
+has a process or Worker of its own, and the text is taken before any page.
 
 `web/samples/react/` is a React 18 app (a to-do list with a field, a form,
 filters and a clock) for trying it: about:home links to it.
