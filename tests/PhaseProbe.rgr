@@ -43,10 +43,14 @@ class PhaseProbe {
         r.exec((DomScripts.webapi()))
         r.exec((DomScripts.host()))
         def nWeb:int (array_length r.engine.vm.protos)
+        ; the markup and the sheets read in Rust, as PageRealm has them
+        def style:RealmStyle (RealmStyle.new_())
+        r.engine.vm.set_host_sync_fn((fn:string (request:string) {
+            return (style.call(request))
+        }))
+        r.exec("__webdom.rhtml(true); __webdom.rcss(true)")
         def t1:double (wall_clock_ms)
-        r.exec(("__page(" + (DomRealm.quote(html)) + ", " + (DomRealm.quote(url)) + ")"))
-        r.exec(("__layout({viewport: [" + (to_string width) + ", " + (to_string height) + "]})"))
-        r.exec("__installDefaults()")
+        r.open(html url width height)
         r.started = true
         def t2:double (wall_clock_ms)
         def sn:int (w.nextInt())

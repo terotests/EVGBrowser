@@ -1,0 +1,61 @@
+; SPDX-License-Identifier: AGPL-3.0-or-later
+; What the HTML parse of a page costs in the realm: html_probe <dir> <file> [jit]
+Import "../src/js/PageRealm.rgr"
+
+class HtmlProbe {
+    def style:RealmStyle (RealmStyle.new_())
+    sfn main:void () {
+        def p (new HtmlProbe())
+        p.run()
+    }
+    fn run:void () {
+        def html:string (unwrap (read_file (shell_arg 0) (shell_arg 1)))
+        def jit:int 1
+        if ((shell_arg_cnt) > 2) {
+            jit = (unwrap (str2int (shell_arg 2)))
+        }
+        def r (new DomRealm())
+        if (jit > 0) {
+            r.engine.vm.regs = true
+        }
+        if (jit > 1) {
+            r.engine.vm.jit_on = true
+        }
+        r.setup()
+        style = (RealmStyle.new_())
+        r.engine.vm.set_host_sync_fn((fn:string (request:string) {
+            return (style.call(request))
+        }))
+        def k:int 0
+        while (k < 3) {
+            r.engine.set_string("__rdHtml" html)
+            r.exec("__webdom.rhtml(false)")
+            def t0:double (wall_clock_ms)
+            r.exec("__page(__rdHtml, \"https://x.test/\")")
+            def t1:double (wall_clock_ms)
+            def on:string (r.eval("String(__webdom.rhtml(true))"))
+            t1 = (wall_clock_ms)
+            r.exec("__page(__rdHtml, \"https://x.test/\")")
+            def t2:double (wall_clock_ms)
+            print (on + ": webapi.js " + (to_string (to_int (t1 - t0))) + " ms, HtmlParse " + (to_string (to_int (t2 - t1))) + " ms")
+            k = (k + 1)
+        }
+        def vm (r.engine.vm)
+        vm.prof_t = (wall_clock_ms)
+        vm.prof_on = true
+        r.exec("__page(__rdHtml, \"https://x.test/\")")
+        vm.prof_on = false
+        print ("nodes " + (r.eval("(function(){var n=0,t=0,a=0;(function w(x){if(x.nodeType===1){n++;a+=x._attrs.length}else t++;for(var i=0;i<x._c.length;i++)w(x._c[i])})(document);return n+' elements, '+t+' other, '+a+' attributes'})()")))
+        k = 0
+        while (k < (array_length vm.prof_self)) {
+            if ((itemAt vm.prof_self k) > 2.0) {
+                def pr (itemAt vm.protos k)
+                print ("  self " + (to_string (to_int (itemAt vm.prof_self k))) + " incl " + (to_string (to_int (itemAt vm.prof_incl k))) + " " + pr.name)
+            }
+            k = (k + 1)
+        }
+        if ((strlen r.engine.error) > 0) {
+            print r.engine.error
+        }
+    }
+}

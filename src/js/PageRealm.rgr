@@ -47,6 +47,10 @@ class PageRealm {
     ; render nodes too (__webdom.rx); the SDL host sets it from EVG_RX
     def rx:int 0
     def style:RealmStyle (RealmStyle.new_())
+    ; the page's markup and style sheets read in Rust (HtmlParse,
+    ; CssParse): 1 on, 0 off, 2 on and compared with webapi.js's reading
+    ; (__webdom.rhtmlCheck, rcssCheck)
+    def markup:int 1
     ; the page's generation the last render was of
     def lastGen:string ""
 
@@ -73,14 +77,21 @@ class PageRealm {
                 realm.addScript(su st)
                 i = (i + 1)
             }
-            realm.start(html url width height)
+            realm.setup()
             style = (RealmStyle.new_())
+            ; (the closure reads the field: Ranger's C++ takes a
+            ; closure's locals by reference)
+            realm.engine.vm.set_host_sync_fn((fn:string (request:string) {
+                return (style.call(request))
+            }))
+            if (markup > 0) {
+                realm.exec("__webdom.rhtml(true); __webdom.rcss(true)")
+                if (markup > 1) {
+                    realm.exec("__webdom.rhtmlCheck(true); __webdom.rcssCheck(true)")
+                }
+            }
+            realm.open(html url width height)
             if (rx > 0) {
-                ; (the closure reads the field: Ranger's C++ takes a
-                ; closure's locals by reference)
-                realm.engine.vm.set_host_sync_fn((fn:string (request:string) {
-                    return (style.call(request))
-                }))
                 realm.exec("__webdom.rsx(true)")
                 if (rx > 1) {
                     realm.exec("__webdom.rx(true)")
