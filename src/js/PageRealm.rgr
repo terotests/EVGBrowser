@@ -143,6 +143,9 @@ class PageRealm {
                 ; (sheets read before RX comes on stay in the host too)
                 realm.exec("__webdom.rcssKeep(true)")
             }
+            ; (no accessibility tree in this browser yet: the page's roles and
+            ; names are not worked out at each render)
+            realm.exec("__webdom.ax(false)")
             realm.open(html url width height)
             if (rx == 3) {
                 realm.exec("__webdom.rxAuto(true)")
