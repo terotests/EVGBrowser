@@ -1,0 +1,174 @@
+; SPDX-License-Identifier: AGPL-3.0-or-later
+; Where a page's realm start spends its time, phase by phase, for a start
+; request saved with EVG_REALM_SAVE: webapi.js setup, HTML parse, style
+; sheets, first render, page scripts (with CEr's profiler: time in the
+; page's own functions vs webapi.js functions), the render answer.
+;   node .deps/ranger/dist/rgrc.js -l=cpp tests/PhaseProbe.rgr -d=build/cpp -o=phase_probe.cpp
+;   g++ -std=c++17 -O2 -Ibuild/cpp build/cpp/phase_probe.cpp -pthread -o build/phase_probe
+;   build/phase_probe <dir> <realm-N.txt> [jit 0|1|2]
+Import "../src/js/PageRealm.rgr"
+
+class PhaseProbe {
+    sfn main:void () {
+        def req:string (unwrap (read_file (shell_arg 0) (shell_arg 1)))
+        def jit:int 0
+        if ((shell_arg_cnt) > 2) {
+            jit = (unwrap (str2int (shell_arg 2)))
+        }
+        def w (new RealmWire(req))
+        def kind:string (w.next())
+        def r (new DomRealm())
+        if (jit > 0) {
+            r.engine.vm.regs = true
+        }
+        if (jit > 1) {
+            r.engine.vm.jit_on = true
+        }
+        def url:string (w.next())
+        def html:string (w.next())
+        def width:double (w.nextDouble())
+        def height:double (w.nextDouble())
+        def n:int (w.nextInt())
+        def i:int 0
+        def scriptBytes:int 0
+        while (i < n) {
+            def su:string (w.next())
+            def st:string (w.next())
+            scriptBytes = (scriptBytes + (strlen st))
+            r.addScript(su st)
+            i = (i + 1)
+        }
+        def t0:double (wall_clock_ms)
+        r.exec((DomScripts.prelude()))
+        r.exec((DomScripts.webapi()))
+        r.exec((DomScripts.host()))
+        def nWeb:int (array_length r.engine.vm.protos)
+        def t1:double (wall_clock_ms)
+        r.exec(("__page(" + (DomRealm.quote(html)) + ", " + (DomRealm.quote(url)) + ")"))
+        r.exec(("__layout({viewport: [" + (to_string width) + ", " + (to_string height) + "]})"))
+        r.exec("__installDefaults()")
+        r.started = true
+        def t2:double (wall_clock_ms)
+        def sn:int (w.nextInt())
+        def si:int 0
+        def cssBytes:int 0
+        while (si < sn) {
+            def shu:string (w.next())
+            def sht:string (w.next())
+            cssBytes = (cssBytes + (strlen sht))
+            r.engine.set_string("__rdSheet" sht)
+            r.exec(("__addStyle(__rdSheet, null, " + (DomRealm.quote(shu)) + "); __rdSheet = undefined"))
+            si = (si + 1)
+        }
+        def inline:string (w.next())
+        def t3:double (wall_clock_ms)
+        r.exec("__deltaRender(true)")
+        def t4:double (wall_clock_ms)
+        r.engine.vm.prof_t = (wall_clock_ms)
+        r.engine.vm.prof_on = true
+        if (n > 0) {
+            r.runScripts()
+        } {
+            if (inline == "1") {
+                r.runInline()
+            }
+        }
+        r.engine.vm.prof_on = false
+        def t5:double (wall_clock_ms)
+        def rd:string (r.eval("__renderDelta()"))
+        def t6:double (wall_clock_ms)
+        print ("html " + (to_string (strlen html)) + " B, scripts " + (to_string n) + " / " + (to_string scriptBytes) + " B, sheets " + (to_string sn) + " / " + (to_string cssBytes) + " B")
+        print ("setup(webapi.js) " + (to_string (to_int (t1 - t0))) + " ms")
+        print ("html parse+defaults " + (to_string (to_int (t2 - t1))) + " ms")
+        print ("css parse " + (to_string (to_int (t3 - t2))) + " ms")
+        print ("first render tree " + (to_string (to_int (t4 - t3))) + " ms")
+        print ("scripts " + (to_string (to_int (t5 - t4))) + " ms")
+        print ("render answer " + (to_string (to_int (t6 - t5))) + " ms, " + (to_string (strlen rd)) + " B")
+        print ("total " + (to_string (to_int (t6 - t0))) + " ms")
+        def vm (r.engine.vm)
+        def pageSelf:double 0.0
+        def webSelf:double 0.0
+        def k:int 0
+        while (k < (array_length vm.prof_self)) {
+            def ps:double (itemAt vm.prof_self k)
+            if (k < nWeb) {
+                webSelf = (webSelf + ps)
+            } {
+                pageSelf = (pageSelf + ps)
+            }
+            k = (k + 1)
+        }
+        print ("scripts split: page's own functions " + (to_string (to_int pageSelf)) + " ms, webapi.js functions " + (to_string (to_int webSelf)) + " ms")
+        k = 0
+        while (k < (array_length vm.prof_self)) {
+            def ps2:double (itemAt vm.prof_self k)
+            if (ps2 > 20.0) {
+                def pr (itemAt vm.protos k)
+                def side:string "page"
+                if (k < nWeb) {
+                    side = "webapi"
+                }
+                print ("  self " + (to_string (to_int ps2)) + " incl " + (to_string (to_int (itemAt vm.prof_incl k))) + " " + side + " " + pr.name)
+            }
+            k = (k + 1)
+        }
+        ; later requests (realm-2.txt ...): scripts, steps; profiled
+        def pr (new PageRealm())
+        pr.realm = r
+        pr.started = true
+        pr.jit = jit
+        def f:int 3
+        while (f < (shell_arg_cnt)) {
+            def rq:string (unwrap (read_file (shell_arg 0) (shell_arg f)))
+            def kind2:string ((new RealmWire(rq)).next())
+            def base:[double]
+            def q:int 0
+            while (q < (array_length vm.prof_self)) {
+                push base (itemAt vm.prof_self q)
+                q = (q + 1)
+            }
+            vm.prof_t = (wall_clock_ms)
+            vm.prof_on = true
+            def ta:double (wall_clock_ms)
+            def ans:string (pr.handle(rq))
+            def tb:double (wall_clock_ms)
+            vm.prof_on = false
+            def pS:double 0.0
+            def wS:double 0.0
+            q = 0
+            while (q < (array_length vm.prof_self)) {
+                def d:double (itemAt vm.prof_self q)
+                if (q < (array_length base)) {
+                    d = (d - (itemAt base q))
+                }
+                if (q < nWeb) {
+                    wS = (wS + d)
+                } {
+                    pS = (pS + d)
+                }
+                q = (q + 1)
+            }
+            print ((shell_arg f) + " (" + kind2 + ", " + (to_string (strlen rq)) + " B): " + (to_string (to_int (tb - ta))) + " ms; page's own functions " + (to_string (to_int pS)) + " ms, webapi.js functions " + (to_string (to_int wS)) + " ms, answer " + (to_string (strlen ans)) + " B")
+            q = 0
+            while (q < (array_length vm.prof_self)) {
+                def ps3:double (itemAt vm.prof_self q)
+                if (q < (array_length base)) {
+                    ps3 = (ps3 - (itemAt base q))
+                }
+                if (ps3 > 40.0) {
+                    def pr3 (itemAt vm.protos q)
+                    def side3:string "page"
+                    if (q < nWeb) {
+                        side3 = "webapi"
+                    }
+                    print ("  self " + (to_string (to_int ps3)) + " incl " + (to_string (to_int (itemAt vm.prof_incl q))) + " " + side3 + " " + pr3.name)
+                }
+                q = (q + 1)
+            }
+            f = (f + 1)
+        }
+        if ((strlen r.engine.error) > 0) {
+            print r.engine.error
+        }
+    }
+}
