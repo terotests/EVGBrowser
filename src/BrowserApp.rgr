@@ -245,6 +245,8 @@ class BrowserApp extends EvgApp {
     def realmElapsed:double 0.0
     ; ms until the realm's next timer, -1 for none
     def realmDue:double -1.0
+    ; the page moves only by CSS animations that never end
+    def realmEndless:boolean false
     def realmErrors:[string]
     def realmLog:[string]
     ; where the pointer was when a target was hit (page coordinates)
@@ -1331,6 +1333,7 @@ class BrowserApp extends EvgApp {
         realmResourceCount = 0
         realmElapsed = 0.0
         realmDue = -1.0
+        realmEndless = false
         clear realmErrors
         clear realmLog
         dom = (new DomPage())
@@ -1373,6 +1376,17 @@ class BrowserApp extends EvgApp {
             return true
         }
         return ((realmDue >= 0.0) && (realmElapsed >= realmDue))
+    }
+
+    ; Whether the page is as still as it gets though the realm has frames to
+    ; run: a spinner or a skeleton's pulse, endless CSS animations, and
+    ; nothing waiting for the page. For a host that waits for a page to
+    ; settle (the SDL host's --screenshot).
+    fn realmOnlyAnimates:boolean () {
+        if ((realmEndless == false) || (realmState != "live")) {
+            return false
+        }
+        return (((array_length realmEvents) == 0) && ((realmResourceCount == 0) && ((this.realmScriptsDue()) == false)))
     }
 
     ; The page's scripts, all arrived, not yet sent to the live realm.
@@ -1457,6 +1471,7 @@ class BrowserApp extends EvgApp {
             return out
         }
         if realmScripting {
+            realmEndless = false
             def sc:string (RealmWire.put("" "scripts"))
             sc = (RealmWire.put(sc (to_string (array_length page.scriptUrls))))
             for page.scriptUrls su:string i {
@@ -1464,6 +1479,9 @@ class BrowserApp extends EvgApp {
                 sc = (RealmWire.put(sc (itemAt page.scriptTexts i)))
             }
             return sc
+        }
+        if (((array_length realmEvents) > 0) || (realmResourceCount > 0)) {
+            realmEndless = false
         }
         def step:string (RealmWire.put("" "step"))
         step = (RealmWire.put(step (join realmEvents "\n")))
@@ -1506,6 +1524,7 @@ class BrowserApp extends EvgApp {
         def due:double (w.nextDouble())
         def title:string (w.next())
         realmSummary = (w.next())
+        realmEndless = ((w.next()) == "1")
         realmState = "live"
         realmDue = due
         if ((strlen render) > 0) {
