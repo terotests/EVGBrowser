@@ -6,7 +6,7 @@
   "dependencies": {
     "cer": {
       "git": "https://github.com/terotests/componentengine.git",
-      "rev": "e2a1e910b05aa2ee841a929db53e61631a3324b3",
+      "rev": "14f7ebbb35bbc9f2631183e211124447bf633075",
       "subdir": "cer"
     },
     "evg": {
@@ -21,7 +21,7 @@
     },
     "rangerdom": {
       "git": "https://github.com/terotests/RangerDOM.git",
-      "rev": "aeb32fc6e24feb82c4569d557a0fceaa24ffe1a9"
+      "rev": "e443a9224530307050b10eed9094d5ebd5bd972a"
     }
   }
 }

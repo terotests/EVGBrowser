@@ -1744,8 +1744,9 @@ static int run(int argc, char** argv) {
 
     if (headless) {
       // a screenshot once nothing is loading and nothing has moved for a
-      // while — or after --frames frames, whichever comes first
-      bool quiet = scriptAt >= script.size() && net.busy() == 0 && !app->isLoading() && app->pendingRequests() == 0 && !realm.busy() && !app->realmJobPending();
+      // while (endless CSS animations apart) — or after --frames frames,
+      // whichever comes first
+      bool quiet = scriptAt >= script.size() && net.busy() == 0 && !app->isLoading() && app->pendingRequests() == 0 && ((!realm.busy() && !app->realmJobPending()) || app->realmOnlyAnimates());
       if (quiet) {
         if (idleSince == 0) idleSince = now;
       } else {
