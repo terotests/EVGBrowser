@@ -11,17 +11,17 @@
     },
     "evg": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "281e2ff03f4be19e5776dfdca5779d8acb04e8c3",
+      "rev": "fdc4f20fb33a8854855b8286c9e19a11b340263e",
       "subdir": "storm"
     },
     "image": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "281e2ff03f4be19e5776dfdca5779d8acb04e8c3",
+      "rev": "fdc4f20fb33a8854855b8286c9e19a11b340263e",
       "subdir": "image"
     },
     "rangerdom": {
       "git": "https://github.com/terotests/RangerDOM.git",
-      "rev": "5a9e0e3bff9c6c8742339a8e599bff5ae5170f7c"
+      "rev": "0c53a55813c74f129e523a8aa2f1bfc09fcc67b1"
     }
   }
 }

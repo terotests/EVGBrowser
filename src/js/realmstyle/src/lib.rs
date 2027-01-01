@@ -15,10 +15,19 @@
 //! the ones that did not change, so a frame sends what changed. A node's
 //! number is kept in its `stamp`. When the browser asks for the page whole
 //! (`again`), every node is sent again.
+//!
+//! A node that changed is compared with the one the browser has in its
+//! place, and sent as what differs: `{"n": N, "m": M, "ps": {...}}` is
+//! node M with those style values written over it, under the number N;
+//! other members that changed come whole ("a", "c" with its children named
+//! or patched in turn). On yle.fi 160 placeholders pulse, one colour each:
+//! a frame was 150 kB, and is 10. `last` has the nodes sent for each
+//! {"rx": h}, by their ids.
 
 #![allow(non_snake_case)]
 
 use ranger::cell::RefCell;
+use std::collections::HashMap;
 use rangerdom_json::JsonValue;
 use rangerdom_style::DomStyle;
 use std::rc::Rc;
@@ -32,6 +41,11 @@ pub struct RealmStyle {
     /// nodes written whole and named again, since the start (counts)
     pub wrote: i64,
     pub named: i64,
+    /// nodes sent as what changed in them
+    pub patched: i64,
+    /// the nodes the browser has where webapi.js named one of DomStyle's,
+    /// by their ids
+    last: HashMap<String, Rc<RefCell<JsonValue>>>,
     out: String,
 }
 
@@ -40,7 +54,7 @@ pub struct RealmStyle {
 
 impl RealmStyle {
     pub fn new() -> RealmStyle {
-        RealmStyle { style: Rc::new(RefCell::new(DomStyle::new())), serial: 1000000000, valid: 1000000000, wrote: 0, named: 0, out: String::new() }
+        RealmStyle { style: Rc::new(RefCell::new(DomStyle::new())), serial: 1000000000, valid: 1000000000, wrote: 0, named: 0, patched: 0, last: HashMap::new(), out: String::new() }
     }
 
     /// the page's __hostSync (PageRealm sets it, Vm::set_host_sync_fn):
@@ -56,6 +70,7 @@ impl RealmStyle {
     /// the browser lost what it kept: every node is written whole again
     pub fn again(&mut self) {
         self.valid = self.serial;
+        self.last = HashMap::new();
     }
 
     /// the render tree with each {"rx": h} written out (webapi.js sends
@@ -99,7 +114,11 @@ impl RealmStyle {
                 let h: i64 = json[from..end].parse::<i64>().unwrap_or(-1);
                 let got = self.style.borrow().ext.borrow().map.get(&h).cloned();
                 if got.is_some() {
-                    self.put(&got.unwrap());
+                    let node: Rc<RefCell<JsonValue>> = got.unwrap();
+                    let id: String = node.borrow().getText("i");
+                    let was: Option<Rc<RefCell<JsonValue>>> = self.last.get(&id).cloned();
+                    self.put(&node, &was);
+                    self.last.insert(id, node);
                 } else {
                     self.out.push_str("null");
                 }
@@ -116,7 +135,10 @@ impl RealmStyle {
         r
     }
 
-    fn put(&mut self, v: &Rc<RefCell<JsonValue>>) {
+    /// v written: by its number when the browser has it, as what changed
+    /// from `was` (the node the browser has in v's place) when it can be,
+    /// else whole
+    fn put(&mut self, v: &Rc<RefCell<JsonValue>>, was: &Option<Rc<RefCell<JsonValue>>>) {
         if v.borrow().kind != 5 {
             let t = v.borrow().toJson();
             self.out.push_str(&t);
@@ -131,34 +153,180 @@ impl RealmStyle {
         self.serial += 1;
         let num = self.serial;
         v.borrow_mut().stamp = num;
-        self.wrote += 1;
         self.out.push_str(&format!("{{\"n\":{}", num));
-        let keys = v.borrow().keys.clone();
-        let items = v.borrow().items.clone();
-        for i in 0..keys.len() {
-            if keys[i] == "n" {
+        let mut old: Rc<RefCell<JsonValue>> = JsonValue::mkNull();
+        let mut patch = false;
+        if was.is_some() {
+            old = Rc::clone(was.as_ref().unwrap());
+            patch = self.alike(v, &old);
+        }
+        if patch {
+            self.patched += 1;
+            self.out.push_str(&format!(",\"m\":{}", old.borrow().stamp));
+        } else {
+            self.wrote += 1;
+        }
+        let n = v.borrow().keys.len();
+        for i in 0..n {
+            let key: String = v.borrow().keys[i].clone();
+            if key == "n" {
                 continue;
             }
-            self.out.push(',');
-            self.out.push_str(&JsonValue::quote(&keys[i]));
-            self.out.push(':');
-            let it = items[i].clone();
-            if keys[i] == "c" && it.borrow().kind == 4 {
-                self.out.push('[');
-                let kids = it.borrow().items.clone();
-                for k in 0..kids.len() {
-                    if k > 0 {
-                        self.out.push(',');
-                    }
-                    self.put(&kids[k]);
+            let it: Rc<RefCell<JsonValue>> = v.borrow().items[i].clone();
+            let mut before: Rc<RefCell<JsonValue>> = JsonValue::mkNull();
+            if patch {
+                before = old.borrow().items[i].clone();
+                if key == "s" {
+                    self.style(&it, &before);
+                    continue;
                 }
-                self.out.push(']');
+                if RealmStyle::same(&it, &before) {
+                    continue;
+                }
+            } else if was.is_some() && key == "c" {
+                before = old.borrow().get("c");
+            }
+            self.out.push(',');
+            self.out.push_str(&JsonValue::quote(&key));
+            self.out.push(':');
+            if key == "c" && it.borrow().kind == 4 {
+                self.kids(&it, &before);
             } else {
                 let t = it.borrow().toJson();
                 self.out.push_str(&t);
             }
         }
         self.out.push('}');
+    }
+
+    /// the children c, those the browser has in their places in b: the one
+    /// at the same place, or where the lists differ the one of the same id
+    fn kids(&mut self, c: &Rc<RefCell<JsonValue>>, b: &Rc<RefCell<JsonValue>>) {
+        self.out.push('[');
+        let n = c.borrow().items.len();
+        let mut bn = 0;
+        if b.borrow().kind == 4 {
+            bn = b.borrow().items.len();
+        }
+        let mut byId: HashMap<String, i64> = HashMap::new();
+        if bn > 0 && bn != n {
+            for k in 0..bn {
+                let o: Rc<RefCell<JsonValue>> = b.borrow().items[k].clone();
+                byId.insert(o.borrow().getText("i"), k as i64);
+            }
+        }
+        for k in 0..n {
+            if k > 0 {
+                self.out.push(',');
+            }
+            let kid: Rc<RefCell<JsonValue>> = c.borrow().items[k].clone();
+            let mut was: Option<Rc<RefCell<JsonValue>>> = None;
+            if bn == n {
+                was = Some(b.borrow().items[k].clone());
+            } else if bn > 0 {
+                let id: String = kid.borrow().getText("i");
+                let at: i64 = byId.get(&id).copied().unwrap_or(-1);
+                if at >= 0 {
+                    was = Some(b.borrow().items[at as usize].clone());
+                }
+            }
+            self.put(&kid, &was);
+        }
+        self.out.push(']');
+    }
+
+    /// whether v can be sent as what changed from o: o is a node the
+    /// browser has, of the same element, and both have the same members
+    /// and the same style properties, in the same order
+    fn alike(&self, v: &Rc<RefCell<JsonValue>>, o: &Rc<RefCell<JsonValue>>) -> bool {
+        if o.borrow().kind != 5 || o.borrow().stamp <= self.valid {
+            return false;
+        }
+        let id: String = v.borrow().getText("i");
+        if id.is_empty() || id != o.borrow().getText("i") || v.borrow().getText("t").is_empty() {
+            return false;
+        }
+        if !RealmStyle::sameKeys(v, o) {
+            return false;
+        }
+        let a: Rc<RefCell<JsonValue>> = v.borrow().get("s");
+        let b: Rc<RefCell<JsonValue>> = o.borrow().get("s");
+        if a.borrow().kind != 5 || b.borrow().kind != 5 {
+            return false;
+        }
+        Rc::ptr_eq(&a, &b) || RealmStyle::sameKeys(&a, &b)
+    }
+
+    /// "ps": the style's values that are not what they were
+    fn style(&mut self, s: &Rc<RefCell<JsonValue>>, o: &Rc<RefCell<JsonValue>>) {
+        if Rc::ptr_eq(s, o) {
+            return;
+        }
+        let n = s.borrow().keys.len();
+        let mut any = false;
+        for i in 0..n {
+            let a: Rc<RefCell<JsonValue>> = s.borrow().items[i].clone();
+            let b: Rc<RefCell<JsonValue>> = o.borrow().items[i].clone();
+            if RealmStyle::same(&a, &b) {
+                continue;
+            }
+            if any {
+                self.out.push(',');
+            } else {
+                self.out.push_str(",\"ps\":{");
+                any = true;
+            }
+            let k: String = JsonValue::quote(&s.borrow().keys[i]);
+            self.out.push_str(&k);
+            self.out.push(':');
+            let t = a.borrow().toJson();
+            self.out.push_str(&t);
+        }
+        if any {
+            self.out.push('}');
+        }
+    }
+
+    fn same(a: &Rc<RefCell<JsonValue>>, b: &Rc<RefCell<JsonValue>>) -> bool {
+        if Rc::ptr_eq(a, b) {
+            return true;
+        }
+        let k = a.borrow().kind;
+        if k != b.borrow().kind {
+            return false;
+        }
+        if k == 3 {
+            return a.borrow().str == b.borrow().str;
+        }
+        if k >= 4 && a.borrow().items.len() != b.borrow().items.len() {
+            return false;
+        }
+        if k == 4 {
+            // (children: a node is a new object when it changed)
+            let n = a.borrow().items.len();
+            for i in 0..n {
+                let x: Rc<RefCell<JsonValue>> = a.borrow().items[i].clone();
+                let y: Rc<RefCell<JsonValue>> = b.borrow().items[i].clone();
+                if !Rc::ptr_eq(&x, &y) && (x.borrow().kind >= 4 || !RealmStyle::same(&x, &y)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        a.borrow().toJson() == b.borrow().toJson()
+    }
+
+    fn sameKeys(a: &Rc<RefCell<JsonValue>>, b: &Rc<RefCell<JsonValue>>) -> bool {
+        let n = a.borrow().keys.len();
+        if b.borrow().keys.len() != n {
+            return false;
+        }
+        for i in 0..n {
+            if a.borrow().keys[i] != b.borrow().keys[i] {
+                return false;
+            }
+        }
+        true
     }
 }
 
