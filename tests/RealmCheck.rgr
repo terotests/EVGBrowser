@@ -303,12 +303,27 @@ class RealmCheck {
         c.run()
     }
 
+    ; A page that only pulses for ever counts as settled; one with an
+    ; animation that ends does not until it has ended.
+    fn endless:void () {
+        def css:string "<style>@keyframes k{from{opacity:0.2}to{opacity:1}}"
+        def app (this.open((css + "p{animation:k 1s infinite}</style><p>pulse</p>")))
+        app.tick(20.0)
+        this.drive(app)
+        this.check("endless animation: frames to run, and settled" (app.realmOnlyAnimates()))
+        def app2 (this.open((css + "p{animation:k 1s}</style><p>once</p>")))
+        app2.tick(20.0)
+        this.drive(app2)
+        this.check("an animation that ends: not settled" ((app2.realmOnlyAnimates()) == false))
+    }
+
     fn run:void () {
         this.basics()
         this.fetching()
         this.react()
         this.view()
         this.scrolling()
+        this.endless()
         print ("realm (jit " + (to_string jit) + "): passed " + (to_string passes) + ", failed " + (to_string fails))
     }
 }
