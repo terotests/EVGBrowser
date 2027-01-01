@@ -345,11 +345,17 @@ class RealmCheck {
         this.check("an animation that ends: not settled" ((app2.realmOnlyAnimates()) == false))
     }
 
+    ; a length to a hundredth (C++ writes a whole double in two digits)
+    fn px:string (v:double) {
+        def h:int (to_int (v * 100.0 + 0.5))
+        return (to_string h)
+    }
+
     ; The view's boxes, colours and texts as one text.
     fn drawn:string (el:EVGElement) {
         def bg:EVGColor el.backgroundColor
         def fg:EVGColor el.color
-        def out:string (el.id + " " + (to_string el.calculatedX) + "," + (to_string el.calculatedY) + " " + (to_string el.calculatedWidth) + "x" + (to_string el.calculatedHeight))
+        def out:string (el.id + " " + (this.px(el.calculatedX)) + "," + (this.px(el.calculatedY)) + " " + (this.px(el.calculatedWidth)) + "x" + (this.px(el.calculatedHeight)))
         if (bg.isSet) {
             out = (out + " bg " + (bg.toCSSString()))
         }
@@ -373,6 +379,21 @@ class RealmCheck {
         return out
     }
 
+    ; (small frames: the two paths start a transition at the time of the
+    ; timer or of the frame it came in)
+    fn halfWay:string (rx:int html:string) {
+        rxForced = rx
+        def app:BrowserApp (this.open(html))
+        def i:int 0
+        while (i < 55) {
+            app.tick(10.0)
+            this.drive(app)
+            i = (i + 1)
+        }
+        rxForced = -1
+        return (this.drawn(app.viewport))
+    }
+
     ; RangerDOM's style in Rust (PageRealm.rx 2) draws what webapi.js does:
     ; custom properties, sibling selectors, :has, generated boxes, and an
     ; inline shadow host holding a block
@@ -388,6 +409,21 @@ class RealmCheck {
             print ("  webapi.js:\n" + a + "  rx:\n" + b)
         }
         this.check("style in Rust draws the same page" ((a == b) && ((strlen a) > 500)))
+        ; a style change half-way through its transition, and one whose
+        ; transition names nothing that changed (it is at once)
+        def tr:string "<style>p{transition:width 1s linear;width:100px;height:20px;background:#00f}p.on{width:300px;background:#f00}div.q{transition:color 1s;height:10px}div.on{height:40px}</style><p>a</p><div class=q>b</div><script>setTimeout(function () { document.querySelector('p').className = 'on'; document.querySelector('.q').className = 'q on'; }, 50);</script>"
+        def ta:string (this.halfWay(0 tr))
+        def tb:string (this.halfWay(2 tr))
+        if (ta != tb) {
+            print ("  webapi.js:\n" + ta + "  rx:\n" + tb)
+        }
+        this.check("transitions with style in Rust" ((ta == tb) && ((indexOf ta "x4000") >= 0) && ((indexOf ta " 30000x") < 0) && ((indexOf ta " 10000x") < 0)))
+        ; a page that grows large: RX comes on by itself (3)
+        def gr:string "<style>:root{--c:#a00}li{height:3px}li:nth-child(odd){color:var(--c)}li:last-child{background:#0a0}</style><ul></ul><script>setTimeout(function () { var h = ''; for (var i = 0; i < 800; i++) h += '<li>' + (i % 7) + '</li>'; document.querySelector('ul').innerHTML = h; }, 50); setTimeout(function () { document.documentElement.style.setProperty('--c', '#00a'); }, 300);</script>"
+        def ga:string (this.halfWay(0 gr))
+        def gb:string (this.halfWay(3 gr))
+        this.check("style in Rust: on once the page is large" ((this.pageEval("String(__webdom.rx())")) == "true"))
+        this.check("and the page is the same" ((ga == gb) && ((indexOf ga "rgb(0,0,170)") >= 0)))
     }
 
     fn run:void () {
