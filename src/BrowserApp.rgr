@@ -1999,6 +1999,16 @@ class BrowserApp extends EvgApp {
         }
     }
 
+    ; Whether a picture is queued or being fetched.
+    fn imagesOpen:boolean () {
+        for open r:BrRequest i {
+            if (r.kind == "image") {
+                return true
+            }
+        }
+        return false
+    }
+
     fn isRequested:boolean (url:string) {
         for open r:BrRequest i {
             if ((r.url == url) && (r.kind == "image")) {
@@ -2216,7 +2226,9 @@ class BrowserApp extends EvgApp {
         }
         if imagesDirty {
             imageRebuildMs = (imageRebuildMs + dtMs)
-            if (imageRebuildMs > 250.0) {
+            ; pictures still on their way are waited for, so that one layout
+            ; serves them all; after the last one there is nothing to wait for
+            if ((imageRebuildMs > 250.0) || ((this.imagesOpen()) == false)) {
                 imagesDirty = false
                 imageRebuildMs = 0.0
                 if hasPage {

@@ -202,6 +202,29 @@ class BrowserCheck {
     ; Tabs: a second tab loads while the first is shown, each keeps its
     ; page and history; the icon is asked for last and falls back to
     ; /favicon.ico.
+    ; One layout for the pictures that come together, and no wait after the
+    ; last of them.
+    fn imageChecks:void () {
+        def app (new BrowserApp())
+        app.setAllowlistEnabled(false)
+        app.start("about:home")
+        app.navigate("https://a.example/")
+        def req:string (app.nextRequest())
+        def id:int (unwrap (str2int (itemAt (strsplit req "\t") 0)))
+        app.deliver(id 200 "https://a.example/" "text/html" "<html><body><img src='/1.png'><br><img src='/2.png'></body></html>")
+        def one:string (app.nextRequest())
+        def two:string (app.nextRequest())
+        this.check("two pictures requested" ((endsWith one "/1.png") && (endsWith two "/2.png")))
+        app.tick(300.0)
+        def h0:double (app.contentHeight())
+        app.imageLoaded("https://a.example/1.png" 300.0 1000.0)
+        app.tick(16.0)
+        this.check("a picture waits for the one still coming" ((app.contentHeight()) == h0))
+        app.imageLoaded("https://a.example/2.png" 300.0 1000.0)
+        app.tick(16.0)
+        this.check("laid out at once after the last picture" ((app.contentHeight()) >= 2000.0))
+    }
+
     fn tabChecks:void () {
         def app (new BrowserApp())
         app.setPageSize(1024.0 768.0)
@@ -358,6 +381,7 @@ class BrowserCheck {
         this.check("link followed" (endsWith next "https://yle.fi/uutiset/3-1"))
         app.back()
         this.check("back re-requests" (endsWith (app.nextRequest()) "https://yle.fi/uutiset"))
+        this.imageChecks()
         ; address bar search
         this.check("search" ((BrowserApp.addressFor("kissa koira")) == "https://fi.wikipedia.org/w/index.php?search=kissa+koira"))
         this.check("bare host" ((BrowserApp.addressFor("yle.fi")) == "https://yle.fi/"))
