@@ -120,10 +120,15 @@ function syncTitle() {
 // runs all of the page's scripts (a React bundle of 700 KB takes 10-15 s
 // on CEr; yle.fi's front page about 40 s), so it gets a longer limit than
 // the steps after it.
+//
+// Every page has a worker of its own. A worker sets its realm up as it
+// starts (1-2 s: the engine and webapi.js), so one is started ahead: with
+// the browser, and again when the page shown has settled.
 
 const REALM_LIMIT_MS = 8000;
 const REALM_START_LIMIT_MS = 120000;
 let realmWorker = null;
+let spareWorker = null;
 let realmTimer = 0;
 let realmBusy = -1;
 
@@ -134,16 +139,31 @@ function stopRealm() {
   realmBusy = -1;
 }
 
+function newWorker() {
+  const w = new Worker("./realm-worker.js");
+  // (one that could not load is not kept for the next page)
+  w.onerror = () => { if (spareWorker === w) spareWorker = null; };
+  return w;
+}
+
+function keepSpareWorker() {
+  if (!spareWorker && realmBusy < 0 && !app.realmJobPending() && !app.isLoading() && app.pendingRequests() === 0) spareWorker = newWorker();
+}
+
 function runRealm() {
-  if (!app.realmJobPending()) return;
+  if (!app.realmJobPending()) {
+    if (realmWorker) keepSpareWorker();
+    return;
+  }
   const job = app.takeRealmJob();
   const start = app.realmRequestIsStart();
   const long = app.realmRequestIsLong();
   const request = app.realmRequest();
-  // a new page while the old one's request is out: that worker goes
-  if (start && realmBusy >= 0) stopRealm();
+  // a new page: the old one's worker goes, with a request out or not
+  if (start) stopRealm();
   if (!realmWorker) {
-    realmWorker = new Worker("./realm-worker.js");
+    realmWorker = spareWorker || newWorker();
+    spareWorker = null;
     realmWorker.onmessage = (e) => {
       const r = e.data;
       if (r.job !== realmBusy) return;

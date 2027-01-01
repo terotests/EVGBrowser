@@ -44,7 +44,7 @@ fi
 CXX="${CXX:-$(command -v clang++ || command -v g++)}"
 
 mkdir -p "$OUT/cpp"
-echo "==> 1/2 Ranger -> C++"
+echo "==> 1/3 Ranger -> C++"
 cd "$ROOT"
 # The compiler recurses deeply; --stack-size must stay under the thread's
 # real stack or node crashes without a word (macOS: 8 MB by default). Ask
@@ -65,12 +65,35 @@ if [ $STATUS -ne 0 ] || grep -q "FAIL" <<<"$LOG"; then
   exit 1
 fi
 
-echo "==> 2/2 C++ -> build/evg-browser ($CXX $OPT)"
+echo "==> 2/3 C++ -> build/evg-browser ($CXX $OPT)"
 # -w: the generated file is large and warns a lot; the host itself is clean
-if ! "$CXX" -std=c++17 $OPT -w -I"$OUT/cpp" native/sdl/evg_browser_sdl.cpp \
-  $SDL_FLAGS $CURL_FLAGS -pthread -o "$OUT/evg-browser"; then
+if ! "$CXX" -std=c++17 $OPT -w -I"$OUT/cpp" -c native/sdl/evg_browser_sdl.cpp \
+  $SDL_FLAGS $CURL_FLAGS -pthread -o "$OUT/evg-browser.o"; then
   echo "error: the C++ build failed. If the errors are in the generated file (build/cpp/evg_browser.cpp)," >&2
   echo "       run npm install to update the Ranger compiler and packages." >&2
   exit 1
+fi
+# links build/evg-browser with realm_base.cpp, the set-up realm as text
+link() {
+  "$CXX" -std=c++17 -w -c "$OUT/realm_base.cpp" -o "$OUT/realm_base.o" &&
+    "$CXX" -w "$OUT/evg-browser.o" "$OUT/realm_base.o" $SDL_FLAGS $CURL_FLAGS -pthread -o "$OUT/evg-browser"
+}
+cat > "$OUT/realm_base.cpp" <<'EOF'
+extern const char evgRealmBase[];
+extern const unsigned long evgRealmBaseSize;
+const unsigned long evgRealmBaseSize = 0;
+const char evgRealmBase[] = "";
+EOF
+link || { echo "error: linking failed" >&2; exit 1; }
+
+# The browser runs the realm's own scripts (webapi.js) once here and carries
+# the result: a page's realm is then ready in about 30 ms, not 250. Without
+# it (a binary that cannot run on this machine) the browser works the same.
+echo "==> 3/3 the set-up realm into build/evg-browser"
+if "$OUT/evg-browser" --realm-base "$OUT/realm_base_new.cpp"; then
+  mv "$OUT/realm_base_new.cpp" "$OUT/realm_base.cpp"
+  link || { echo "error: linking failed" >&2; exit 1; }
+else
+  echo "warning: no set-up realm; each page's realm runs its scripts" >&2
 fi
 echo "built $OUT/evg-browser"
