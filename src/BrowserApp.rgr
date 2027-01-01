@@ -247,6 +247,11 @@ class BrowserApp extends EvgApp {
     def realmDue:double -1.0
     ; the page moves only by CSS animations that never end
     def realmEndless:boolean false
+    ; settling (setSettle): how long the page has to stay as it is, in ms
+    ; of its own time, 0 when time passes as it does; how many
+    ; answers in a row said that the page is done
+    def settleMs:double 0.0
+    def realmSettled:int 0
     def realmErrors:[string]
     def realmLog:[string]
     ; where the pointer was when a target was hit (page coordinates)
@@ -1334,6 +1339,7 @@ class BrowserApp extends EvgApp {
         realmElapsed = 0.0
         realmDue = -1.0
         realmEndless = false
+        realmSettled = 0
         clear realmErrors
         clear realmLog
         dom = (new DomPage())
@@ -1372,10 +1378,41 @@ class BrowserApp extends EvgApp {
         if (this.realmScriptsDue()) {
             return true
         }
-        if (((array_length realmEvents) > 0) || ((realmResourceCount > 0) || (((strlen domBoxes) > 0) || (domResized || domWhole)))) {
+        if (((array_length realmEvents) > 0) || ((realmResourceCount > 0) || (domResized || domWhole))) {
+            return true
+        }
+        if (settleMs > 0.0) {
+            ; (the page is told of the boxes it was done with, when they
+            ; changed; done after that too, what still moves them is motion
+            ; that never ends)
+            if (realmSettled == 1) {
+                return (((strlen domBoxes) > 0) && ((indexOf domBoxes "\"set\":{},\"gone\":[]") < 0))
+            }
+            return (realmSettled == 0)
+        }
+        if ((strlen domBoxes) > 0) {
             return true
         }
         return ((realmDue >= 0.0) && (realmElapsed >= realmDue))
+    }
+
+    ; For a host that only wants the finished page and shows it to nobody
+    ; (the SDL host's --screenshot): with ms > 0 the realm runs the page's
+    ; timers one after the other without waiting for them, until the page
+    ; has not changed for that long in its own time. 0 while an answer from
+    ; the network is due (the page's time is real then), and always for a
+    ; window: what the user sees moves at the speed it was made for.
+    fn setSettle:void (ms:double) {
+        settleMs = ms
+    }
+
+    ; Whether the page is done and laid out with its pictures: nothing for
+    ; the realm to do (with setSettle on), no layout waiting.
+    fn isSettled:boolean () {
+        if (loading || (imagesDirty || (realmBusy || (realmState == "ready")))) {
+            return false
+        }
+        return ((this.realmJobPending()) == false)
     }
 
     ; Whether the page is as still as it gets though the realm has frames to
@@ -1494,6 +1531,11 @@ class BrowserApp extends EvgApp {
         } {
             step = (RealmWire.put(step ""))
         }
+        if (settleMs > 0.0) {
+            step = (RealmWire.put(step (to_string settleMs)))
+        } {
+            step = (RealmWire.put(step ""))
+        }
         domBoxes = ""
         domResized = false
         domWhole = false
@@ -1525,6 +1567,11 @@ class BrowserApp extends EvgApp {
         def title:string (w.next())
         realmSummary = (w.next())
         realmEndless = ((w.next()) == "1")
+        if ((w.next()) == "1") {
+            realmSettled = (realmSettled + 1)
+        } {
+            realmSettled = 0
+        }
         realmState = "live"
         realmDue = due
         if ((strlen render) > 0) {

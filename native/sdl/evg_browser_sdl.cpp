@@ -556,24 +556,48 @@ struct Result {
   std::string finalUrl, contentType, body, error;
 };
 
+// Wakes the main loop from another thread: an answer is there (from the
+// network, from the realm), so the loop need not find it on its next round.
+static void wakeLoop() {
+  static const Uint32 type = SDL_RegisterEvents(1);
+  if (type == 0) return;
+  SDL_Event e;
+  SDL_zero(e);
+  e.type = type;
+  SDL_PushEvent(&e);
+}
+
+// The network: one thread with all the transfers (curl_multi), so that they
+// share connections: a connection is used again for the next request to its
+// host, and an HTTP/2 one carries many at a time.
 class Net {
  public:
-  explicit Net(int workers) {
-    for (int i = 0; i < workers; i++) threads.emplace_back([this] { run(); });
+  Net() : multi(curl_multi_init()) {
+#ifdef CURLPIPE_MULTIPLEX
+    curl_multi_setopt(multi, CURLMOPT_PIPELINING, (long)CURLPIPE_MULTIPLEX);
+#endif
+    curl_multi_setopt(multi, CURLMOPT_MAX_HOST_CONNECTIONS, 6L);
+    thread = std::thread([this] { run(); });
   }
 
   ~Net() {
     stopping = true;
-    cv.notify_all();
-    for (auto& t : threads) t.join();
+    wake();
+    thread.join();
+    for (auto& t : active) drop(*t);
+    curl_multi_cleanup(multi);
   }
 
   void submit(Job j) {
     {
       std::lock_guard<std::mutex> lk(mu);
-      jobs.push_back(std::move(j));
+      // what the page waits for goes before its pictures
+      auto at = jobs.end();
+      if (j.kind != "image") at = std::find_if(jobs.begin(), jobs.end(), [](const Job& q) { return q.kind == "image"; });
+      jobs.insert(at, std::move(j));
+      open++;
     }
-    cv.notify_one();
+    wake();
   }
 
   bool poll(Result& out) {
@@ -581,91 +605,117 @@ class Net {
     if (done.empty()) return false;
     out = std::move(done.front());
     done.pop_front();
+    open--;
     return true;
   }
 
+  // the jobs whose results `poll` has not given yet
   int busy() {
     std::lock_guard<std::mutex> lk(mu);
-    return (int)jobs.size() + active;
+    return open;
   }
 
  private:
-  std::vector<std::thread> threads;
+  struct Transfer {
+    CURL* easy = nullptr;
+    curl_slist* headers = nullptr;
+    Result r;
+    bool tooBig = false;
+    double since = 0;
+  };
+
+  CURLM* multi;
+  std::thread thread;
   std::deque<Job> jobs;
   std::deque<Result> done;
   std::mutex mu;
-  std::condition_variable cv;
   std::atomic<bool> stopping{false};
-  int active = 0;
+  int open = 0;
+  // (the network thread's own)
+  std::vector<std::unique_ptr<Transfer>> active;
 
   static constexpr size_t MAX_BYTES = 20 * 1024 * 1024;
-
-  struct Sink {
-    std::string* body;
-    bool tooBig = false;
-  };
+  static constexpr size_t MAX_ACTIVE = 24;
 
   static size_t onData(char* p, size_t size, size_t n, void* user) {
-    Sink* s = (Sink*)user;
+    Transfer* t = (Transfer*)user;
     size_t len = size * n;
-    if (s->body->size() + len > MAX_BYTES) {
-      s->tooBig = true;
+    if (t->r.body.size() + len > MAX_BYTES) {
+      t->tooBig = true;
       return 0;
     }
-    s->body->append(p, len);
+    t->r.body.append(p, len);
     return len;
   }
 
-  static int onProgress(void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-    return ((std::atomic<bool>*)user)->load() ? 1 : 0;
+  // (curl_multi_poll and its wakeup came in libcurl 7.68)
+  void wake() {
+#if LIBCURL_VERSION_NUM >= 0x074400
+    curl_multi_wakeup(multi);
+#endif
+  }
+  void waitForWork() {
+#if LIBCURL_VERSION_NUM >= 0x074400
+    curl_multi_poll(multi, nullptr, 0, 1000, nullptr);
+#else
+    int fds = 0;
+    curl_multi_wait(multi, nullptr, 0, 10, &fds);
+    if (fds == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+#endif
   }
 
   void run() {
-    for (;;) {
-      Job job;
-      {
-        std::unique_lock<std::mutex> lk(mu);
-        cv.wait(lk, [this] { return stopping.load() || !jobs.empty(); });
-        if (stopping) return;
-        job = std::move(jobs.front());
-        jobs.pop_front();
-        active++;
+    while (!stopping) {
+      while (active.size() < MAX_ACTIVE) {
+        Job job;
+        {
+          std::lock_guard<std::mutex> lk(mu);
+          if (jobs.empty()) break;
+          job = std::move(jobs.front());
+          jobs.pop_front();
+        }
+        start(job);
       }
-      double t = traceMs();
-      Result r = fetch(job);
-      trace("net %ld %zu B %.0f ms %s %s", r.status, r.body.size(), traceMs() - t, r.kind.c_str(), r.url.substr(0, 160).c_str());
-      std::lock_guard<std::mutex> lk(mu);
-      active--;
-      done.push_back(std::move(r));
+      int running = 0, left = 0;
+      curl_multi_perform(multi, &running);
+      bool any = false;
+      while (CURLMsg* m = curl_multi_info_read(multi, &left)) {
+        if (m->msg != CURLMSG_DONE) continue;
+        finish(m->easy_handle, m->data.result);
+        any = true;
+      }
+      // (a place came free: the next job starts before the wait)
+      if (!any) waitForWork();
     }
   }
 
-  Result fetch(const Job& job) {
-    Result r;
-    r.id = job.id;
-    r.kind = job.kind;
-    r.url = job.url;
-    CURL* c = curl_easy_init();
+  void start(const Job& job) {
+    auto t = std::make_unique<Transfer>();
+    t->r.id = job.id;
+    t->r.kind = job.kind;
+    t->r.url = job.url;
+    t->since = traceMs();
+    CURL* c = t->easy = curl_easy_init();
     if (!c) {
-      r.error = "libcurl ei käynnistynyt";
-      return r;
+      give(*t, "libcurl ei käynnistynyt");
+      return;
     }
-    Sink sink{&r.body};
-    struct curl_slist* headers = nullptr;
-    headers = curl_slist_append(headers, "Accept-Language: fi,en;q=0.7");
-    headers = curl_slist_append(headers, job.kind == "image" ? "Accept: image/webp,image/png,image/jpeg,image/gif,image/svg+xml"
-                                                           : "Accept: text/html,text/css,*/*;q=0.5");
+    t->headers = curl_slist_append(t->headers, "Accept-Language: fi,en;q=0.7");
+    t->headers = curl_slist_append(t->headers, job.kind == "image" ? "Accept: image/webp,image/png,image/jpeg,image/gif,image/svg+xml"
+                                                                 : "Accept: text/html,text/css,*/*;q=0.5");
     // (a mask picture's #evg-mask= is not part of what is fetched)
     std::string fetchUrl = job.url;
     uint8_t maskRgba[4];
     maskOf(job.url, fetchUrl, maskRgba);
     curl_easy_setopt(c, CURLOPT_URL, fetchUrl.c_str());
-    curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, t->headers);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "EVG-Browser/0.1 (SDL3; +https://github.com/terotests/EVGBrowser)");
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_MAXREDIRS, 6L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
+    // (the wait for a free connection is in it, so longer than one
+    // transfer alone would need)
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
     // web pages only: no file://, no ftp, not even after a redirect
@@ -677,26 +727,55 @@ class Net {
     curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
 #endif
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, &Net::onData);
-    curl_easy_setopt(c, CURLOPT_WRITEDATA, &sink);
-    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &Net::onProgress);
-    curl_easy_setopt(c, CURLOPT_XFERINFODATA, &stopping);
-    CURLcode rc = curl_easy_perform(c);
-    if (rc == CURLE_OK || (rc == CURLE_WRITE_ERROR && sink.tooBig)) {
-      curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r.status);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, t.get());
+    CURLMcode rc = curl_multi_add_handle(multi, c);
+    if (rc != CURLM_OK) {
+      give(*t, curl_multi_strerror(rc));
+      curl_slist_free_all(t->headers);
+      curl_easy_cleanup(c);
+      return;
+    }
+    active.push_back(std::move(t));
+  }
+
+  void finish(CURL* c, CURLcode rc) {
+    auto it = std::find_if(active.begin(), active.end(), [&](const std::unique_ptr<Transfer>& t) { return t->easy == c; });
+    if (it == active.end()) return;
+    std::unique_ptr<Transfer> t = std::move(*it);
+    active.erase(it);
+    std::string error;
+    if (rc == CURLE_OK || (rc == CURLE_WRITE_ERROR && t->tooBig)) {
+      curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &t->r.status);
       char* eff = nullptr;
       curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
-      if (eff) r.finalUrl = eff;
+      if (eff) t->r.finalUrl = eff;
       char* ct = nullptr;
       curl_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
-      if (ct) r.contentType = ct;
+      if (ct) t->r.contentType = ct;
     } else {
-      r.status = 0;
-      r.error = curl_easy_strerror(rc);
+      error = curl_easy_strerror(rc);
     }
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(c);
-    return r;
+    drop(*t);
+    give(*t, error);
+  }
+
+  void drop(Transfer& t) {
+    curl_multi_remove_handle(multi, t.easy);
+    curl_slist_free_all(t.headers);
+    curl_easy_cleanup(t.easy);
+  }
+
+  void give(Transfer& t, const std::string& error) {
+    if (!error.empty()) {
+      t.r.status = 0;
+      t.r.error = error;
+    }
+    trace("net %ld %zu B %.0f ms %s %s", t.r.status, t.r.body.size(), traceMs() - t.since, t.r.kind.c_str(), t.r.url.substr(0, 160).c_str());
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      done.push_back(std::move(t.r));
+    }
+    wakeLoop();
   }
 };
 
@@ -1194,6 +1273,7 @@ class RealmProcess {
       reply = std::move(got);
       failed = !ok;
       finished = true;
+      wakeLoop();
     });
 #endif
   }
@@ -1403,7 +1483,9 @@ static Options parseArgs(int argc, char** argv) {
           "                           (by default as 2 on a page of 400 elements or more)\n"
           "  --samples URL            where the sample pages are (default: the Pages demo)\n"
           "  --screenshot out.png     render headless once the page has loaded, then exit\n"
-          "  --settle MS              how long to wait for quiet before the screenshot\n"
+          "  --settle MS              how long the page has to stay as it is, in its own\n"
+          "                           time, before the screenshot (500; timers that are\n"
+          "                           due sooner run without the wait)\n"
           "  --errors                 with --screenshot: the list of what failed open in\n"
           "                           the picture, and printed (kind, status, url, detail)\n");
       std::exit(0);
@@ -1500,7 +1582,7 @@ static int run(int argc, char** argv) {
   for (auto& u : opt.more) app->newTab(u);
   if (!opt.more.empty()) app->selectTab(0);
 
-  Net net(6);
+  Net net;
   SDL_Cursor* arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
   SDL_Cursor* hand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
   SDL_Cursor* ibeam = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
@@ -1511,7 +1593,14 @@ static int run(int argc, char** argv) {
   Uint64 last = SDL_GetTicks(), lastMove = last;
   std::string textFocus, title;
   int frame = 0;
-  Uint64 idleSince = 0;
+  // headless: something happened in the last round, the next comes at once
+  bool soon = false;
+  // headless: the page is done when it has not changed for this long in its
+  // own time (which is not waited for, BrowserApp.setSettle)
+  const double quietMs = std::max(500, opt.settleMs);
+  // a headless page is drawn once, when it is done, unless the frames
+  // before that are asked for
+  const bool drawAll = !headless || opt.frames > 0 || std::getenv("EVG_SNAPS") != nullptr;
   const Uint64 started = SDL_GetTicks();
 
   auto pump = [&]() {
@@ -1640,7 +1729,8 @@ static int run(int argc, char** argv) {
       dirty = true;
     }
     SDL_Event e;
-    bool got = SDL_WaitEventTimeout(&e, dirty ? 1 : 16);
+    bool got = SDL_WaitEventTimeout(&e, dirty || soon ? 1 : 16);
+    soon = false;
     while (got) {
       switch (e.type) {
         case SDL_EVENT_QUIT:
@@ -1770,6 +1860,11 @@ static int run(int argc, char** argv) {
     phase("deliver+pump");
     realm.poll(app, dirty);
     phase("realm answer to app");
+    pump();
+    // (nothing outside can reach the page's scripts: their timers need no
+    // real time. Not while input is still to come, which has its own times)
+    const bool netIdle = net.busy() == 0 && app->pendingRequests() == 0;
+    if (headless) app->setSettle(netIdle && scriptAt >= script.size() ? quietMs : 0);
     if (!realm.busy() && app->realmJobPending()) {
       int job = app->takeRealmJob();
       bool start = app->realmRequestIsStart();
@@ -1778,6 +1873,10 @@ static int run(int argc, char** argv) {
     }
     phase("realm request");
 
+    if (dirty && !drawAll) {
+      dirty = false;
+      soon = true;
+    }
     if (dirty) {
       std::shared_ptr<EVGDisplayList> dl = app->display();
       phase("display()");
@@ -1820,21 +1919,16 @@ static int run(int argc, char** argv) {
       }
     }
 
-    // (endless CSS animations apart)
-    const bool pageQuiet = net.busy() == 0 && !app->isLoading() && app->pendingRequests() == 0 && ((!realm.busy() && !app->realmJobPending()) || app->realmOnlyAnimates());
-    if (pageQuiet && !headless && realm.available()) realm.keepSpare();
+    if (!headless && realm.available()) {
+      // (endless CSS animations apart)
+      const bool pageQuiet = netIdle && !app->isLoading() && ((!realm.busy() && !app->realmJobPending()) || app->realmOnlyAnimates());
+      if (pageQuiet) realm.keepSpare();
+    }
 
     if (headless) {
-      // a screenshot once nothing is loading and nothing has moved for a
-      // while (endless CSS animations apart) — or after --frames frames,
-      // whichever comes first
-      bool quiet = scriptAt >= script.size() && pageQuiet;
-      if (quiet) {
-        if (idleSince == 0) idleSince = now;
-      } else {
-        idleSince = 0;
-      }
-      bool settled = idleSince != 0 && now - idleSince > (Uint64)std::max(400, opt.settleMs);
+      // a screenshot once the page is done (endless motion apart) — or
+      // after --frames frames, whichever comes first
+      const bool settled = scriptAt >= script.size() && netIdle && !realm.busy() && app->isSettled();
       bool timedOut = now - started > headlessLimit;
       if (settled || timedOut || (opt.frames > 0 && frame >= opt.frames)) {
         if (opt.errors) {
@@ -1843,6 +1937,7 @@ static int run(int argc, char** argv) {
         }
         std::shared_ptr<EVGDisplayList> dl = app->display();
         painter.paint(dl, scale);
+        phase("screenshot paint");
         int ok = 1, ow = 0, oh = 0;
         SDL_Surface* shot = SDL_RenderReadPixels(ren, nullptr);
         SDL_Surface* rgba = shot ? SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGBA32) : nullptr;
@@ -1855,6 +1950,7 @@ static int run(int argc, char** argv) {
         if (shot) SDL_DestroySurface(shot);
         std::printf("%s %s (%dx%d) url=%s title=%s\n", ok == 0 ? "wrote" : "FAILED to write", opt.screenshot.c_str(), ow, oh,
                     app->currentUrl().c_str(), app->pageTitle().c_str());
+        phase("screenshot written");
         quit = true;
       }
     }

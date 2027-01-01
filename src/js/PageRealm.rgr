@@ -25,12 +25,16 @@
 ;   step   events (JSON objects, one per line) elapsedMs
 ;          n (id status contentType text)×n  layoutJson  whole ("1": the
 ;          browser lost the page it keeps; else "")
+;          settle (ms, or "": nobody waits for the page to be done; else
+;          its timers run without waiting for them until it has not changed
+;          for that long in its own time, DomRealm.settle)
 ;
 ; The answer: "ok" render (the render tree, "" when it did not change)
 ; messages (lines: open\turl\ttarget, fetch\tid\turl, error\ttext,
 ; console\tlevel\ttext) dueIn (ms, -1 for no timer) title summary endless
 ; ("1": the page moves only by CSS animations that never end, and no timer
-; of its own is due within 400 ms).
+; of its own is due within 400 ms) settled ("1": a step with settle, and
+; the page is done; "": more to do, or not asked).
 ; ==============================================================================
 
 Import "pkg:rangerdom/src/DomRealm.rgr"
@@ -103,6 +107,7 @@ class PageRealm {
     fn handle:string (request:string) {
         def w (new RealmWire(request))
         def kind:string (w.next())
+        def quiet:double 0.0
         if (kind == "start") {
             if ahead {
                 ahead = false
@@ -210,10 +215,17 @@ class PageRealm {
                     realm.input(ev)
                 }
             }
+            quiet = (w.nextDouble())
             realm.tick(elapsed)
         }
         if (started == false) {
             return (RealmWire.put("" "no realm"))
+        }
+        ; (the render starts the transitions of what changed: asked again
+        ; after it)
+        def done:boolean false
+        if (quiet > 0.0) {
+            done = (realm.settle(quiet))
         }
         def out:string (RealmWire.put("" "ok"))
         def render:string ""
@@ -236,6 +248,11 @@ class PageRealm {
         out = (RealmWire.put(out (realm.title())))
         out = (RealmWire.put(out (realm.summary())))
         out = (RealmWire.put(out (realm.eval("__endless(400) ? '1' : ''"))))
+        if (done && (realm.settled(quiet))) {
+            out = (RealmWire.put(out "1"))
+        } {
+            out = (RealmWire.put(out ""))
+        }
         return out
     }
 
