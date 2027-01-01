@@ -33,6 +33,7 @@
 
 Import "pkg:rangerdom/src/DomRealm.rgr"
 Import "../RealmWire.rgr"
+Import "realmstyle/src/lib.rs"
 
 class PageRealm {
     def realm:DomRealm (new DomRealm())
@@ -41,6 +42,11 @@ class PageRealm {
     ; register machine, 2 the register machine with the native JIT (C++
     ; build only; the SDL host sets it from EVG_JIT / --jit)
     def jit:int 0
+    ; RangerDOM's style in Rust (DomStyle, realmstyle/): 0 off, 1 the
+    ; rules matched in Rust (__webdom.rsx), 2 the computed styles and
+    ; render nodes too (__webdom.rx); the SDL host sets it from EVG_RX
+    def rx:int 0
+    def style:RealmStyle (RealmStyle.new_())
     ; the page's generation the last render was of
     def lastGen:string ""
 
@@ -68,6 +74,18 @@ class PageRealm {
                 i = (i + 1)
             }
             realm.start(html url width height)
+            style = (RealmStyle.new_())
+            if (rx > 0) {
+                ; (the closure reads the field: Ranger's C++ takes a
+                ; closure's locals by reference)
+                realm.engine.vm.set_host_sync_fn((fn:string (request:string) {
+                    return (style.call(request))
+                }))
+                realm.exec("__webdom.rsx(true)")
+                if (rx > 1) {
+                    realm.exec("__webdom.rx(true)")
+                }
+            }
             def sn:int (w.nextInt())
             def si:int 0
             while (si < sn) {
@@ -140,9 +158,13 @@ class PageRealm {
         def gen:string (realm.eval("String(__generation())"))
         if (gen != lastGen) {
             if (lastGen == "whole") {
+                style.again()
                 render = (realm.eval("__renderDelta(1)"))
             } {
                 render = (realm.eval("__renderDelta()"))
+            }
+            if (rx > 1) {
+                render = (style.expand(render))
             }
             lastGen = gen
         }
@@ -152,6 +174,19 @@ class PageRealm {
         out = (RealmWire.put(out (realm.title())))
         out = (RealmWire.put(out (realm.summary())))
         return out
+    }
+
+    ; an environment variable's number (0 when unset): EVG_JIT, EVG_RX
+    sfn envInt:int (name:string) {
+        def v@(optional):string (env_var name)
+        if (null? v) {
+            return 0
+        }
+        def n@(optional):int (str2int (unwrap v))
+        if (null? n) {
+            return 0
+        }
+        return (unwrap n)
     }
 
     ; The page's messages since the last answer, a line each.

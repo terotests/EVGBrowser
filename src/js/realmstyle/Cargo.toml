@@ -1,0 +1,17 @@
+# EVGBrowser's realm side of RangerDOM's style in Rust (src/lib.rs): the
+# page's __hostSync answered by DomStyle in the realm's own process, and the
+# render nodes it builds (RX) written into the render tree the browser gets.
+# Ranger reads it from PageRealm.rgr; the paths are vendor/ranger's.
+[package]
+name = "realmstyle"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+ranger = { path = "../../../vendor/ranger/runtime/rust/ranger" }
+rangerdom_json = { path = "../../../vendor/ranger/rangerdom/domjson" }
+rangerdom_style = { path = "../../../vendor/ranger/rangerdom/style" }

@@ -32,6 +32,7 @@ class RealmCheck {
             if (app.realmRequestIsStart()) {
                 realm = (new PageRealm())
                 realm.jit = jit
+                realm.rx = (PageRealm.envInt("EVG_RX"))
             }
             realmJob = job
             app.realmResult(job (realm.handle((app.realmRequest()))))

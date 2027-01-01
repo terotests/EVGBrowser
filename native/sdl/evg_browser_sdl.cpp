@@ -1047,8 +1047,14 @@ static bool writeAll(int fd, const std::string& s) {
 static int realmMain() {
 #ifndef _WIN32
   auto realm = std::make_shared<PageRealm>();
-  // EVG_JIT: 1 CEr's register machine, 2 with its native JIT (--jit)
+  // EVG_JIT: 0 CEr's stack machine, 1 its register machine (the default:
+  // tori.fi's realm start 15 % and reui.io's 18 % faster than 0), 2 with
+  // its native JIT (--jit)
+  realm->jit = 1;
   if (const char* j = getenv("EVG_JIT")) realm->jit = atoi(j);
+  // EVG_RX: RangerDOM's style in Rust (PageRealm.rx): 1 the rules matched
+  // there, 2 the computed styles and render nodes too; off by default
+  if (const char* x = getenv("EVG_RX")) realm->rx = atoi(x);
   std::string request;
   // EVG_REALM_SAVE=<dir>: each request as <dir>/realm-<n>.txt, for
   // tests/RealmStartBench.rgr
@@ -1316,7 +1322,10 @@ static Options parseArgs(int argc, char** argv) {
           "  --open, --unsafe         any site: switch the allowlist off (EVG_OPEN=1 too)\n"
           "  --no-js                  do not run page scripts\n"
           "  --jit                    page scripts on CEr's register machine with its\n"
-          "                           native JIT (EVG_JIT=1: register machine only)\n"
+          "                           native JIT (by default the register machine only;\n"
+          "                           EVG_JIT=0 the stack machine)\n"
+          "  EVG_RX=1 / EVG_RX=2      RangerDOM's style in Rust: the rules matched there /\n"
+          "                           the computed styles and render nodes too\n"
           "  --samples URL            where the sample pages are (default: the Pages demo)\n"
           "  --screenshot out.png     render headless once the page has loaded, then exit\n"
           "  --settle MS              how long to wait for quiet before the screenshot\n"
