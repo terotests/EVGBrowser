@@ -14,6 +14,8 @@ class RealmCheck {
     def realmJob:int -1
     ; CEr's machine for the pages (PageRealm.jit): the first argument
     def jit:int 0
+    ; PageRealm.rx for the pages, whatever EVG_RX says (-1: as it says)
+    def rxForced:int -1
     ; the realms are made before the start request, from `base`
     def ahead:boolean false
     def base:string ""
@@ -36,6 +38,9 @@ class RealmCheck {
                 realm = (new PageRealm())
                 realm.jit = jit
                 realm.rx = (PageRealm.envInt("EVG_RX"))
+                if (rxForced >= 0) {
+                    realm.rx = rxForced
+                }
                 if ahead {
                     realm.base = base
                     realm.getReady()
@@ -340,6 +345,51 @@ class RealmCheck {
         this.check("an animation that ends: not settled" ((app2.realmOnlyAnimates()) == false))
     }
 
+    ; The view's boxes, colours and texts as one text.
+    fn drawn:string (el:EVGElement) {
+        def bg:EVGColor el.backgroundColor
+        def fg:EVGColor el.color
+        def out:string (el.id + " " + (to_string el.calculatedX) + "," + (to_string el.calculatedY) + " " + (to_string el.calculatedWidth) + "x" + (to_string el.calculatedHeight))
+        if (bg.isSet) {
+            out = (out + " bg " + (bg.toCSSString()))
+        }
+        if (fg.isSet) {
+            out = (out + " fg " + (fg.toCSSString()))
+        }
+        out = (out + " " + el.textContent + "\n")
+        for el.children c:EVGElement i {
+            out = (out + (this.drawn(c)))
+        }
+        return out
+    }
+
+    fn drawnWith:string (rx:int html:string) {
+        rxForced = rx
+        def app:BrowserApp (this.open(html))
+        app.tick(20.0)
+        this.drive(app)
+        def out:string (this.drawn(app.viewport))
+        rxForced = -1
+        return out
+    }
+
+    ; RangerDOM's style in Rust (PageRealm.rx 2) draws what webapi.js does:
+    ; custom properties, sibling selectors, :has, generated boxes, and an
+    ; inline shadow host holding a block
+    fn sameStyle:void () {
+        def css:string "<style>:root{--c:#123456;--gap:calc(var(--u) * 3);--u:4px}.card{--c:rgb(10 20 30);color:var(--c);padding:var(--gap);margin:var(--none, 7px)}.card b{background:var(--c)}li{height:20px}li:last-child{background:#0a0}li + li{color:#a00}li:nth-child(2){padding-left:calc(1rem + var(--u))}.card:has(em){width:200px}p::before{content:'>';color:var(--c)}x-host{color:#00a}</style>"
+        def body:string "<div class=card>eka <b>lihava</b></div><div class=card>toka <em>korostus</em></div><ul><li>a</li><li>b</li><li>c</li></ul><p>kappale</p><x-host><div style='height:15px'>lapsi</div></x-host>"
+        def js:string "<script>var h = document.querySelector('x-host'); h.attachShadow({ mode: 'open' }).innerHTML = '<style>:host{font-weight:bold}</style><div style=\"height:30px\">varjo <slot></slot></div>'; document.querySelector('ul').appendChild(document.createElement('li')).textContent = 'd'; document.documentElement.style.setProperty('--u', '5px');</script>"
+        def html:string (css + body + js)
+        def a:string (this.drawnWith(0 html))
+        def b:string (this.drawnWith(2 html))
+        this.check("style in Rust: it was used" ((this.pageEval("String(JSON.parse(__webdom.rxCheck()).n.rx > 0)")) == "true"))
+        if (a != b) {
+            print ("  webapi.js:\n" + a + "  rx:\n" + b)
+        }
+        this.check("style in Rust draws the same page" ((a == b) && ((strlen a) > 500)))
+    }
+
     fn run:void () {
         this.basics()
         this.madeAhead()
@@ -348,6 +398,12 @@ class RealmCheck {
         this.view()
         this.scrolling()
         this.endless()
+        ; (the C++ build's only, which is run with an argument: Ranger's
+        ; JavaScript has no \u{2} in a Rust literal, which parts what the
+        ; realm and DomStyle send each other)
+        if ((shell_arg_cnt) > 0) {
+            this.sameStyle()
+        }
         print ("realm (jit " + (to_string jit) + "): passed " + (to_string passes) + ", failed " + (to_string fails))
     }
 }
