@@ -6,7 +6,7 @@
   "dependencies": {
     "cer": {
       "git": "https://github.com/terotests/componentengine.git",
-      "rev": "2894ce7a61c3a93410f366bfb3c2abdd9b11fec6",
+      "rev": "b3ad94aaceb6ac1b7a8ed25c265f7d41eb7978a5",
       "subdir": "cer"
     },
     "evg": {

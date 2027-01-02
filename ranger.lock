@@ -3,9 +3,9 @@
   "packages": {
     "cer": {
       "git": "https://github.com/terotests/componentengine.git",
-      "rev": "2894ce7a61c3a93410f366bfb3c2abdd9b11fec6",
+      "rev": "b3ad94aaceb6ac1b7a8ed25c265f7d41eb7978a5",
       "subdir": "cer",
-      "sha256": "e4e1588f8d6d1981d12cb39082121c42841d3a9dff65d6db0f3746faf39bd62d"
+      "sha256": "511080b0f4067eff441e4c772e74155c78af5f64be66cf331c7c15e122082de9"
     },
     "evg": {
       "git": "https://github.com/terotests/evg.git",
