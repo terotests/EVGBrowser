@@ -1,5 +1,5 @@
 {
   "git": "https://github.com/terotests/Ranger.git",
-  "rev": "211ad47c4174b44b10685cb07b249494d1d549e0",
+  "rev": "64cf95793788ab5d0864bb15423950b142dcba2a",
   "sparse": ["dist", "compiler", "lib"]
 }
