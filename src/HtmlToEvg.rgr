@@ -1706,7 +1706,14 @@ class HtmlToEvg {
                     }
                     ; (the "…" is about an em wide, the trailing space a third)
                     def room:double ((right - (lw.calculatedX + lw.calculatedWidth)) + (fs * 0.3))
-                    if ((room >= fs) || ((li == 0) || ((itemAt words (li - 1)).calculatedY < (lw.calculatedY - 1.0)))) {
+                    ; (looked at on its own: in C++ the word before is read
+                    ; before the || is, -1 for the first one)
+                    def first:boolean (li == 0)
+                    if (first == false) {
+                        def pw:EVGElement (itemAt words (li - 1))
+                        first = (pw.calculatedY < (lw.calculatedY - 1.0))
+                    }
+                    if ((room >= fs) || first) {
                         lw.textContent = ((trim lw.textContent) + "…")
                         done = true
                     } {
