@@ -127,7 +127,8 @@ class PageRealm {
                 i = (i + 1)
             }
             realm.setup()
-            style = (RealmStyle.new_())
+            ; (the same object: the host's layout function stays)
+            style.reset()
             ; (the closure reads the field: Ranger's C++ takes a
             ; closure's locals by reference)
             realm.engine.vm.set_host_sync_fn((fn:string (request:string) {
@@ -147,6 +148,11 @@ class PageRealm {
             ; names are not worked out at each render)
             realm.exec("__webdom.ax(false)")
             realm.open(html url width height)
+            if (style.has_layout()) {
+                ; a size read after a change is laid out at once, by the
+                ; browser (RealmStyle.set_layout_fn)
+                realm.exec("__syncLayout(true)")
+            }
             if (rx == 3) {
                 realm.exec("__webdom.rxAuto(true)")
             }

@@ -1173,6 +1173,23 @@ static int realmMain() {
   realm->rx = 3;
   if (const char* x = getenv("EVG_RX")) realm->rx = atoi(x);
   realm->base.assign(evgRealmBase, evgRealmBaseSize);
+  // a size the page's script reads after a change is laid out by the
+  // browser at once (a browser's forced layout): the render tree goes out
+  // as a field of its own, "\x02L" and the tree, in the middle of the
+  // request, and the boxes that moved come back on stdin
+  // (RealmProcess::send). EVG_SYNC_LAYOUT=0: the page reads the boxes of
+  // the last step, as before.
+  const char* sl = getenv("EVG_SYNC_LAYOUT");
+  if (!sl || std::string(sl) != "0") {
+    realm->style->set_layout_fn([](std::string json) -> std::string {
+      std::string out;
+      putField(out, std::string("\x02L") + json);
+      if (!writeAll(1, out)) return "";
+      std::string boxes;
+      if (!readField(0, boxes)) return "";
+      return boxes;
+    });
+  }
   const double t0 = traceMs();
   realm->getReady();
   trace("realm ready in %.0f ms", traceMs() - t0);
@@ -1280,6 +1297,9 @@ class RealmProcess {
       finished = false;
       failed = false;
       reply.clear();
+      layoutAsked = false;
+      layoutDone = false;
+      abandoned = false;
     }
     std::string payload;
     putField(payload, request);
@@ -1287,9 +1307,29 @@ class RealmProcess {
     // one thread writes the request and one reads the answer, so a large
     // page cannot fill a pipe with nobody draining the other end
     writer = std::thread([toChild, payload] { writeAll(toChild, payload); });
-    reader = std::thread([this, fromChild] {
+    reader = std::thread([this, fromChild, toChild] {
       std::string got;
       bool ok = readField(fromChild, got);
+      // the page's script asks for a layout: the main loop does it (poll),
+      // its boxes go back, and the answer is still to come
+      while (ok && got.size() >= 2 && got[0] == '\x02' && got[1] == 'L') {
+        std::string boxes;
+        {
+          std::unique_lock<std::mutex> lk(mu);
+          layoutTree = got.substr(2);
+          layoutAsked = true;
+          layoutDone = false;
+          wakeLoop();
+          done.wait(lk, [this] { return layoutDone || abandoned; });
+          if (abandoned) { ok = false; break; }
+          boxes = std::move(layoutBoxes);
+          layoutDone = false;
+        }
+        std::string f;
+        putField(f, boxes);
+        if (!writeAll(toChild, f)) { ok = false; break; }
+        ok = readField(fromChild, got);
+      }
       std::lock_guard<std::mutex> lk(mu);
       reply = std::move(got);
       failed = !ok;
@@ -1305,6 +1345,27 @@ class RealmProcess {
     if (job < 0) return;
     bool fin = false, bad = false;
     std::string got;
+    std::string tree;
+    bool asked = false;
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      if (layoutAsked) {
+        asked = true;
+        layoutAsked = false;
+        tree = std::move(layoutTree);
+      }
+    }
+    if (asked) {
+      std::string boxes = app->realmLayout(tree);
+      trace("realm layout job %d %zu B -> %zu B", job, tree.size(), boxes.size());
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        layoutBoxes = std::move(boxes);
+        layoutDone = true;
+      }
+      done.notify_all();
+      dirty = true;
+    }
     {
       std::lock_guard<std::mutex> lk(mu);
       fin = finished;
@@ -1372,6 +1433,11 @@ class RealmProcess {
   std::mutex mu;
   bool finished = false, failed = false;
   std::string reply;
+  // a layout the realm asked for in the middle of a request (reader ->
+  // poll -> reader)
+  std::condition_variable done;
+  bool layoutAsked = false, layoutDone = false, abandoned = false;
+  std::string layoutTree, layoutBoxes;
 
   void joinAll() {
     if (writer.joinable()) writer.join();
@@ -1385,7 +1451,14 @@ class RealmProcess {
       int status = 0;
       ::waitpid(c.pid, &status, 0);
     }
-    if (&c == &page) joinAll();
+    if (&c == &page) {
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        abandoned = true;
+      }
+      done.notify_all();
+      joinAll();
+    }
     if (c.toFd >= 0) ::close(c.toFd);
     if (c.fromFd >= 0) ::close(c.fromFd);
     c = Child();
