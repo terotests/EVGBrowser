@@ -30,6 +30,10 @@ class RealmCheck {
     }
 
     ; What the host does each frame: requests to the realm, answers back.
+    ; the renders the realm has answered with (keptLayout gives them to a
+    ; second page, too)
+    def renders:[string]
+
     fn drive:void (app:BrowserApp) {
         def guard:int 0
         while ((app.realmJobPending()) && (guard < 20)) {
@@ -48,7 +52,11 @@ class RealmCheck {
                 }
             }
             realmJob = job
-            app.realmResult(job (realm.handle((app.realmRequest()))))
+            def ans:string (realm.handle((app.realmRequest())))
+            def w (new RealmWire(ans))
+            w.next()
+            push renders (w.next())
+            app.realmResult(job ans)
             guard = (guard + 1)
         }
     }
@@ -276,7 +284,15 @@ class RealmCheck {
         app.press((this.elementFor("#b")))
         this.drive(app)
         this.checkText("view: a click changes the page" app "laatikko1")
+        this.check("view: a text changed is written where it is, nothing is built" ((app.dom.redrawn > 0) && (app.dom.view() == before)))
+        this.check("view: boxes that stand where they were are no reason for a step" ((app.realmJobPending()) == false))
+        ; a new element: the boxes beside it are the ones built before
+        this.pageEval("document.body.appendChild(document.createElement('p')).textContent = 'uusi'; ''")
+        app.press((this.elementFor("#b")))
+        this.drive(app)
+        this.checkText("view: an element added" app "laatikko2uusi")
         this.check("view: only what changed is built (kept elements)" ((app.dom.svgs.memo.hits) > 0))
+        this.keptLayout()
         ; a picture: fetched by the browser, drawn by its URL
         def a2:BrowserApp (this.open("<p>kuva</p><img id=k src='kuva.png'><script>document.title = 'kuvat';</script>"))
         def r:[string] (this.nextReq(a2))
@@ -290,6 +306,57 @@ class RealmCheck {
             picOk = ((ke.src == "https://example.com/a/kuva.png") && (ke.calculatedWidth == 40.0))
         }
         this.check("view: the picture is drawn by its URL" picOk)
+    }
+
+    ; What is kept from frame to frame is what a page built and laid out
+    ; whole is: boxes that change one value (a skeleton's pulse), one that
+    ; grows, and a header whose menu button comes after a hidden fixed field
+    ; (yle.fi), moved by a box that comes over it.
+    fn keptLayout:void () {
+        def html:string "<style>.g{display:grid;grid-template-columns:min-content 1fr min-content;padding:0 24px}.m{display:flex;justify-content:flex-end}.b{width:40px;height:20px;background:rgba(0,0,0,0.5)}</style>"
+        html = (html + "<div id=top></div><header style='position:sticky;top:0'><div class=g><i>a</i><i>b</i><div class=m><div><input type=checkbox style='position:fixed;top:-100px'><label style='display:flex'>Valikko</label></div></div></div></header>")
+        html = (html + "<div id=s><div class=b></div><div class=b></div><div class=b></div></div><p id=e>loppu</p><button id=go>x</button>")
+        html = (html + "<script>var k = 0; document.getElementById('go').addEventListener('click', function () { k++; var b = document.querySelectorAll('.b'); for (var i = 0; i < b.length; i++) b[i].style.backgroundColor = 'rgba(0, 0, 0, 0.' + (k + 1) + ')';")
+        html = (html + " if (k === 3) document.getElementById('top').innerHTML = '<h1>uusi</h1>'; if (k === 4) b[1].style.height = '50px'; if (k === 5) b[0].remove(); });</script>")
+        clear renders
+        def app:BrowserApp (this.open(html))
+        this.drive(app)
+        ; the same renders, every one built whole
+        def whole (new BrowserApp())
+        whole.setPageSize(900.0 700.0)
+        whole.dom.off = true
+        whole.dom.setSize(app.dom.w app.dom.h)
+        def k:int 1
+        def same:boolean true
+        def quiet:int 0
+        while (k < 7) {
+            def was:int app.dom.redrawn
+            app.press((this.fieldFor(app "#go")))
+            this.drive(app)
+            if (app.dom.redrawn > was) {
+                quiet = (quiet + 1)
+            }
+            app.display()
+            def a:string ((app.pageList.toJson()) + (DomView.boxes((app.dom.view()) 0)))
+            for renders r:string i {
+                if ((strlen r) > 0) {
+                    if ((whole.dom.take(r)) > 0) {
+                        whole.domViewport()
+                        whole.domMode = true
+                    }
+                }
+            }
+            clear renders
+            whole.display()
+            def b:string ((whole.pageList.toJson()) + (DomView.boxes((whole.dom.view()) 0)))
+            if (a != b) {
+                same = false
+                print ("  step " + (to_string k) + "\n  " + a + "\n  " + b)
+            }
+            k = (k + 1)
+        }
+        this.check("view: what is kept is what a page built whole is" same)
+        this.check("view: a colour changed is drawn without building anything" (quiet >= 2))
     }
 
     ; The wheel moves the page at once, also while the realm is busy with a

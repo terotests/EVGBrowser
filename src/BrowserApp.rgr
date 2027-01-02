@@ -116,9 +116,10 @@ class BrTab {
     def pointY:double 0.0
     def renderCount:int 0
     def lastRenderMs:double 0.0
-    def dom:DomPage (new DomPage())
+    def dom:DomPage (DomPage.new_())
     def domMode:boolean false
     def domBoxes:string ""
+    def domMoved:boolean false
     def domResized:boolean false
     def domWhole:boolean false
     def domHover:string ""
@@ -257,11 +258,12 @@ class BrowserApp extends EvgApp {
     ; --- the realm's page (RangerDOM's view) ---
     ; domMode: the page shown is the realm's render tree (dom), not the
     ; converted document
-    def dom:DomPage (new DomPage())
+    def dom:DomPage (DomPage.new_())
     def domMode:boolean false
     ; for the next step: the boxes laid out ({"boxes": ...} part), the
     ; viewport's new size, the whole page asked for (the kept one is lost)
     def domBoxes:string ""
+    def domMoved:boolean false
     def domResized:boolean false
     def domWhole:boolean false
     ; the page's node the pointer is over (move events go when it changes)
@@ -376,6 +378,7 @@ class BrowserApp extends EvgApp {
         t.dom = dom
         t.domMode = domMode
         t.domBoxes = domBoxes
+        t.domMoved = domMoved
         t.domResized = domResized
         t.domWhole = domWhole
         t.domHover = domHover
@@ -442,6 +445,7 @@ class BrowserApp extends EvgApp {
         dom = t.dom
         domMode = t.domMode
         domBoxes = t.domBoxes
+        domMoved = t.domMoved
         domResized = t.domResized
         domWhole = t.domWhole
         domHover = t.domHover
@@ -1336,9 +1340,10 @@ class BrowserApp extends EvgApp {
         realmEndless = false
         clear realmErrors
         clear realmLog
-        dom = (new DomPage())
+        dom = (DomPage.new_())
         domMode = false
         domBoxes = ""
+        domMoved = false
         domResized = false
         domWhole = false
         domHover = ""
@@ -1372,7 +1377,7 @@ class BrowserApp extends EvgApp {
         if (this.realmScriptsDue()) {
             return true
         }
-        if (((array_length realmEvents) > 0) || ((realmResourceCount > 0) || (((strlen domBoxes) > 0) || (domResized || domWhole)))) {
+        if (((array_length realmEvents) > 0) || ((realmResourceCount > 0) || (domMoved || (domResized || domWhole)))) {
             return true
         }
         return ((realmDue >= 0.0) && (realmElapsed >= realmDue))
@@ -1495,6 +1500,7 @@ class BrowserApp extends EvgApp {
             step = (RealmWire.put(step ""))
         }
         domBoxes = ""
+        domMoved = false
         domResized = false
         domWhole = false
         domScrollSent = (domScrollSent + domScrollAhead)
@@ -1570,6 +1576,15 @@ class BrowserApp extends EvgApp {
             focusedFieldId = ""
             fling.halt()
         }
+        if ((r == 2) && domMode) {
+            ; only values changed (a colour, a text): they are written on the
+            ; elements laid out last, nothing is built
+            dom.redraw(pageLayout viewport)
+            this.domSettle()
+            listDirty = true
+            renderCount = (renderCount + 1)
+            return
+        }
         domMode = true
         this.domViewport()
         renderCount = (renderCount + 1)
@@ -1590,10 +1605,7 @@ class BrowserApp extends EvgApp {
         pageLayout = (this.newPageLayout())
         pageLayout.setPageSize(pageW ph)
         pageLayout.layout(viewport)
-        def boxes:string (dom.settle())
-        if ((strlen boxes) > 0) {
-            domBoxes = boxes
-        }
+        this.domSettle()
         listDirty = true
         this.domReach()
         this.domScrollAgain()
@@ -1604,6 +1616,20 @@ class BrowserApp extends EvgApp {
                     this.request("image" wu)
                 }
             }
+        }
+    }
+
+    ; The boxes that changed, for the next step. Boxes of an earlier layout
+    ; not sent yet go with them; boxes that all stand where they were are
+    ; no reason for a step of their own (domMoved).
+    fn domSettle:void () {
+        if ((strlen domBoxes) > 0) {
+            dom.unsettle()
+        }
+        def boxes:string (dom.settle())
+        if ((strlen boxes) > 0) {
+            domBoxes = boxes
+            domMoved = dom.moved
         }
     }
 
