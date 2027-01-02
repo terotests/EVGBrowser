@@ -519,6 +519,16 @@ class RealmCheck {
         def gb:string (this.halfWay(3 gr))
         this.check("style in Rust: on once the page is large" ((this.pageEval("String(__webdom.rx())")) == "true"))
         this.check("and the page is the same" ((ga == gb) && ((indexOf ga "rgb(0,0,170)") >= 0)))
+        ; :has() above the element it styles, and what it looks for deep in
+        ; an <svg>, a plain box and a sibling: nothing else of the styled
+        ; element changes
+        def hu:string "<style>.g:has(path[fill=red]) .in{color:#a0a}.i:is(:where(.grp):has(.on) *){color:#0a0}.u:has(+ .w) b{color:#00a}</style><div class=g><svg width=10 height=10><g><path d='M0 0'/></g></svg><p><span class=in>x</span></p></div><div class=grp><p><u>k</u></p><div><span class=i>y</span></div></div><div><div class=u><b>u</b></div><div class=v><p><u>k</u></p></div></div><script>setTimeout(function () { document.querySelector('path').setAttribute('fill', 'red'); document.querySelectorAll('u').forEach(function (u) { u.className = 'on'; }); document.querySelector('.v').className = 'v w'; }, 50);</script>"
+        def ha:string (this.halfWay(0 hu))
+        def hb:string (this.halfWay(2 hu))
+        if (ha != hb) {
+            print ("  webapi.js:\n" + ha + "  rx:\n" + hb)
+        }
+        this.check("style in Rust: what :has() styles below it" ((ha == hb) && (((indexOf ha "rgb(170,0,170)") >= 0) && (((indexOf ha "rgb(0,170,0)") >= 0) && ((indexOf ha "rgb(0,0,170)") >= 0)))))
         ; a sheet large enough to stay in the host: a class, an inserted
         ; rule and a rule above its subject reach the page the same way
         def big:string ":root{--k:#0a0}.on b{color:#00a}@media (min-width:1px){.m{padding:2px 4px}}@media (max-width:1px){.m{padding:50px}}"
@@ -547,8 +557,35 @@ class RealmCheck {
         this.check(("searches of the host's table find what webapi.js does (" + got + ")") (got == "|true|1"))
     }
 
+    ; a host that runs the realm beside it: the request goes out before the
+    ; app draws the page as it arrived
+    fn requestFirst:void () {
+        def app (new BrowserApp())
+        app.setRealmFirst(true)
+        app.setPageSize(900.0 700.0)
+        app.navigate("https://example.com/a/")
+        def r:[string] (this.nextReq(app))
+        def n:int app.renderCount
+        app.deliver((this.reqId(r)) 200 "https://example.com/a/" "text/html" "<p>eka</p>")
+        this.check("the realm's request before the app's own render" ((app.realmJobPending()) && (app.renderCount == n)))
+        def job:int (app.takeRealmJob())
+        def q:string (app.realmRequest())
+        app.tick(16.0)
+        this.check("which comes while the realm works" (app.renderCount == (n + 1)))
+        app.tick(16.0)
+        this.check("once" ((app.renderCount == (n + 1)) && (((this.bodyText(app)) == "eka"))))
+        ; a page whose realm fails before that
+        app.navigate("https://example.com/b/")
+        def r2:[string] (this.nextReq(app))
+        app.deliver((this.reqId(r2)) 200 "https://example.com/b/" "text/html" "<p>toka</p>")
+        def job2:int (app.takeRealmJob())
+        app.realmFailed(job2 "x")
+        this.check("a realm that fails leaves the app's render" ((this.bodyText(app)) == "toka"))
+    }
+
     fn run:void () {
         this.basics()
+        this.requestFirst()
         this.searches()
         this.madeAhead()
         this.fetching()
