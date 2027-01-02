@@ -567,6 +567,16 @@ class RealmCheck {
         this.check(("the host's tree after 360 changes, and its page (" + got + ")") (got == "|true"))
     }
 
+    ; an svg changed by attributes no selector reads, its text and the
+    ; pattern it is filled with: the host draws what webapi.js does
+    fn svgChanges:void () {
+        def app:BrowserApp (this.open("<div id=box></div><script>1</script>"))
+        app.tick(20.0)
+        this.drive(app)
+        def got:string (this.pageEval("(function () { __webdom.rsx(true); __webdom.rx(true); var box = document.getElementById('box'), bad = ''; box.innerHTML = '<svg width=20 height=20><rect id=r width=20 height=20 fill=red></rect></svg><svg width=100 height=60 viewBox=\"0 0 100 60\"><defs><pattern id=d width=10 height=10><circle id=c r=2></circle></pattern></defs><rect x=30 width=40 height=40 fill=\"url(#d)\"></rect><text id=t x=5 y=50>eka</text></svg>'; function $(i) { return document.getElementById(i); } [function () {}, function () { $('r').setAttribute('fill', 'blue'); }, function () { $('c').setAttribute('r', '4'); }, function () { $('c').setAttribute('fill', 'lime'); }, function () { $('t').textContent = 'toka'; }, function () { $('t').setAttribute('x', '9'); }, function () { $('r').removeAttribute('fill'); }].forEach(function (f, i) { __render(); f(); __webdom.rxCheck(1); __render(); var c = JSON.parse(__webdom.rxCheck()); if (c.bad.length || !c.n.rx) bad += i + ' ' + c.bad[0] + ';'; __webdom.rxCheck(false); }); return bad + '|' + __webdom.rx(); })()"))
+        this.check(("an svg changed by attributes (" + got + ")") (got == "|true"))
+    }
+
     ; a host that runs the realm beside it: the request goes out before the
     ; app draws the page as it arrived
     fn requestFirst:void () {
@@ -610,6 +620,7 @@ class RealmCheck {
         if ((shell_arg_cnt) > 0) {
             this.sameStyle()
             this.treeChanges()
+            this.svgChanges()
         }
         print ("realm (jit " + (to_string jit) + "): passed " + (to_string passes) + ", failed " + (to_string fails))
     }
