@@ -167,6 +167,17 @@ struct FontFile {
     size_t got = std::fread(data.data(), 1, (size_t)n, f);
     std::fclose(f);
     if (got != (size_t)n) return false;
+    return init();
+  }
+
+  // a face's file fetched (a page's @font-face): TrueType or OpenType
+  bool read(const std::string& bytes) {
+    if (bytes.size() < 12) return false;
+    data.assign(bytes.begin(), bytes.end());
+    return init();
+  }
+
+  bool init() {
     int offset = stbtt_GetFontOffsetForIndex(data.data(), 0);  // a .ttc: its first face
     if (offset < 0 || !stbtt_InitFont(&info, data.data(), offset)) return false;
     stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
@@ -412,6 +423,23 @@ class Fonts {
     return true;
   }
 
+  // the page's web faces (@font-face) by family, lower case; the view
+  // names one by its family alone (RangerDOM DomView.faceOf)
+  std::unordered_map<std::string, std::unique_ptr<FontFile>> web;
+
+  bool addWeb(const std::string& family, const std::string& bytes) {
+    auto ff = std::make_unique<FontFile>();
+    if (!ff->read(bytes)) return false;
+    web[lower(family)] = std::move(ff);
+    return true;
+  }
+
+  const FontFile* webFor(const std::string& family) const {
+    if (web.empty()) return nullptr;
+    auto it = web.find(lower(family));
+    return it == web.end() ? nullptr : it->second.get();
+  }
+
   static Face faceFor(const std::string& family, bool bold) {
     std::string f = lower(family);
     bool mono = f.find("courier") != std::string::npos || f.find("mono") != std::string::npos ||
@@ -427,8 +455,7 @@ class Fonts {
     std::vector<uint32_t> cps;
   };
 
-  const FontFile* fontFor(Face f, uint32_t cp) const {
-    const FontFile* main = &face[f];
+  const FontFile* fontFor(const FontFile* main, uint32_t cp) const {
     if (cp < 0x80) return main;
     // pictographs in colour when there is a colour face, whatever else has them
     if (cp >= 0x1F000 && emoji.has(cp)) return &emoji.font;
@@ -440,7 +467,7 @@ class Fonts {
 
   bool isEmoji(const FontFile* f) const { return f == &emoji.font; }
 
-  std::vector<Run> runs(const std::string& text, Face f) const {
+  std::vector<Run> runs(const std::string& text, const FontFile* mainFace) const {
     std::vector<Run> out;
     size_t i = 0;
     uint32_t cp = 0;
@@ -450,18 +477,18 @@ class Fonts {
       // draws it (not as the missing-glyph box)
       if (isUnicodeSpace(cp)) {
         const FontFile* sp = nullptr;
-        if (face[f].mapped(cp)) sp = &face[f];
+        if (mainFace->mapped(cp)) sp = mainFace;
         for (size_t k = 0; !sp && k < fallbacks.size(); k++)
           if (fallbacks[k]->mapped(cp)) sp = fallbacks[k].get();
         if (!sp) {
-          sp = &face[f];
+          sp = mainFace;
           cp = 0x20;
         }
         if (out.empty() || out.back().font != sp) out.push_back(Run{sp, {}});
         out.back().cps.push_back(cp);
         continue;
       }
-      const FontFile* ff = fontFor(f, cp);
+      const FontFile* ff = fontFor(mainFace, cp);
       // U+FE0F after a symbol asks for its emoji (colour) form
       size_t peek = i;
       uint32_t next = 0;
@@ -487,13 +514,14 @@ class Fonts {
   // What EVGHostTextMeasurer asks: a run's width, or a face's ascent,
   // descent and line gap, in CSS pixels at `size`.
   double metric(int kind, const std::string& text, const std::string& family, double size, bool bold) const {
-    Face f = faceFor(family, bold);
+    const FontFile* main = webFor(family);
+    if (!main) main = &face[faceFor(family, bold)];
     if (kind == 0) {
       double w = 0.0;
-      for (auto& r : runs(text, f)) w += runWidth(r, size);
+      for (auto& r : runs(text, main)) w += runWidth(r, size);
       return w;
     }
-    const FontFile& ff = face[f];
+    const FontFile& ff = *main;
     float sc = ff.scale(size);
     if (kind == 1) return ff.ascent * sc;
     if (kind == 2) return -ff.descent * sc;
@@ -724,6 +752,7 @@ class Net {
     std::string fetchUrl = job.url;
     uint8_t maskRgba[4];
     maskOf(job.url, fetchUrl, maskRgba);
+    if (job.kind == "font") fetchUrl = fetchUrl.substr(0, fetchUrl.rfind("#evg-font="));
     curl_easy_setopt(c, CURLOPT_URL, fetchUrl.c_str());
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, t->headers);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "EVG-Browser/0.1 (SDL3; +https://github.com/terotests/EVGBrowser)");
@@ -1757,6 +1786,19 @@ static int run(int argc, char** argv) {
         if (im.ok && maskOf(r.url, maskUrl, maskRgba)) tintImage(im, maskRgba);
         keepImage(r.url, std::move(im));
         if (traceMs() - dt0 > 30) trace("image decoded in %.0f ms %s", traceMs() - dt0, r.url.substr(0, 160).c_str());
+        continue;
+      }
+      if (r.kind == "font") {
+        // `…#evg-font=<family>`: the face is the painter's and the
+        // measurer's under that family, and the page is laid out again
+        size_t at = r.url.rfind("#evg-font=");
+        std::string family = at == std::string::npos ? "" : r.url.substr(at + 10);
+        bool ok = !family.empty() && r.status >= 200 && r.status < 300 && fonts.addWeb(family, r.body);
+        if (ok) {
+          painter.dl->add_web_face(family, std::vector<unsigned char>(r.body.begin(), r.body.end()));
+          measurer->invalidate();
+        }
+        app->fontLoaded(r.url, ok);
         continue;
       }
       if (r.status == 0) {
