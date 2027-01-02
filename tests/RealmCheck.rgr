@@ -536,11 +536,11 @@ class RealmCheck {
             print ("  webapi.js:\n" + ta + "  rx:\n" + tb)
         }
         this.check("transitions with style in Rust" ((ta == tb) && ((indexOf ta "x4000") >= 0) && ((indexOf ta " 30000x") < 0) && ((indexOf ta " 10000x") < 0)))
-        ; a page that grows large: RX comes on by itself (3)
+        ; RX on by itself at the first render (3), in a page that grows
         def gr:string "<style>:root{--c:#a00}li{height:3px}li:nth-child(odd){color:var(--c)}li:last-child{background:#0a0}</style><ul></ul><script>setTimeout(function () { var h = ''; for (var i = 0; i < 800; i++) h += '<li>' + (i % 7) + '</li>'; document.querySelector('ul').innerHTML = h; }, 50); setTimeout(function () { document.documentElement.style.setProperty('--c', '#00a'); }, 300);</script>"
         def ga:string (this.halfWay(0 gr))
         def gb:string (this.halfWay(3 gr))
-        this.check("style in Rust: on once the page is large" ((this.pageEval("String(__webdom.rx())")) == "true"))
+        this.check("style in Rust: on by itself" ((this.pageEval("String(__webdom.rx())")) == "true"))
         this.check("and the page is the same" ((ga == gb) && ((indexOf ga "rgb(0,0,170)") >= 0)))
         ; :has() above the element it styles, and what it looks for deep in
         ; an <svg>, a plain box and a sibling: nothing else of the styled
@@ -552,7 +552,7 @@ class RealmCheck {
             print ("  webapi.js:\n" + ha + "  rx:\n" + hb)
         }
         this.check("style in Rust: what :has() styles below it" ((ha == hb) && (((indexOf ha "rgb(170,0,170)") >= 0) && (((indexOf ha "rgb(0,170,0)") >= 0) && ((indexOf ha "rgb(0,0,170)") >= 0)))))
-        ; a sheet large enough to stay in the host: a class, an inserted
+        ; sheets stay in the host (the browser's own and the page's): a class, an inserted
         ; rule and a rule above its subject reach the page the same way
         def big:string ":root{--k:#0a0}.on b{color:#00a}@media (min-width:1px){.m{padding:2px 4px}}@media (max-width:1px){.m{padding:50px}}"
         def bi:int 0
@@ -563,7 +563,7 @@ class RealmCheck {
         def lg:string ("<style>" + big + "</style><div class='m u3'><i>a</i><b>b</b></div><p class=u9><i>c</i><b>d</b></p><script>setTimeout(function () { document.querySelector('p').className = 'on'; }, 50); setTimeout(function () { var s = document.querySelector('style').sheet; s.insertRule('p{background:#a00}', s.cssRules.length); }, 300);</script>")
         def la:string (this.halfWay(0 lg))
         def lb:string (this.halfWay(2 lg))
-        this.check("a large sheet stays in the host" ((this.pageEval("String(__webdom.lzStat().sheets)")) == "1"))
+        this.check("the sheets stay in the host" ((this.pageEval("String(__webdom.lzStat().sheets)")) == "2"))
         if (la != lb) {
             print ("  webapi.js:\n" + la + "  rx:\n" + lb)
         }
