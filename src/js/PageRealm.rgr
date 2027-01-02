@@ -127,6 +127,9 @@ class PageRealm {
                 i = (i + 1)
             }
             realm.setup()
+            ; the page's scripts call few of their functions: those compile
+            ; at their first call (webapi.js, above, is compiled whole)
+            realm.engine.lazy_scripts = true
             ; (the same object: the host's layout function stays)
             style.reset()
             ; (the closure reads the field: Ranger's C++ takes a
