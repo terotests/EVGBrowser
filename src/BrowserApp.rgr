@@ -265,6 +265,8 @@ class BrowserApp extends EvgApp {
     def pointY:double 0.0
     def renderCount:int 0
     def lastRenderMs:double 0.0
+    ; web faces asked of the host (theirs for every tab)
+    def fontsAsked:[string]
     ; --- the realm's page (RangerDOM's view) ---
     ; domMode: the page shown is the realm's render tree (dom), not the
     ; converted document
@@ -1696,6 +1698,49 @@ class BrowserApp extends EvgApp {
                 if ((this.isRequested(wu)) == false) {
                     this.request("image" wu)
                 }
+            }
+        }
+        ; the page's web faces (@font-face), once each for the host
+        def faces:[string] (dom.webFonts())
+        for faces fu:string fi {
+            if ((this.fontAsked(fu)) == false) {
+                push fontsAsked fu
+                this.request("font" fu)
+            }
+        }
+    }
+
+    fn fontAsked:boolean (url:string) {
+        for fontsAsked f:string i {
+            if (f == url) {
+                return true
+            }
+        }
+        return false
+    }
+
+    ; A web face the host fetched (`url` as asked: its address,
+    ; `#evg-font=` and its family), read or not: the page is laid out again
+    ; with it.
+    fn fontLoaded:void (url:string ok:boolean) {
+        def i:int 0
+        while (i < (array_length open)) {
+            def r:BrRequest (itemAt open i)
+            if ((r.url == url) && (r.kind == "font")) {
+                remove_index open i
+                i = (array_length open)
+            }
+            i = (i + 1)
+        }
+        if ok {
+            imagesDirty = true
+            def k:int 0
+            while (k < (array_length tabs)) {
+                if (k != activeTab) {
+                    def t:BrTab (itemAt tabs k)
+                    t.imagesDirty = true
+                }
+                k = (k + 1)
             }
         }
     }
