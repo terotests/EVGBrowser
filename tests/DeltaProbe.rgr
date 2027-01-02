@@ -1,0 +1,104 @@
+; SPDX-License-Identifier: AGPL-3.0-or-later
+; What the realm's answers cost the browser: saved realm requests
+; (EVG_REALM_SAVE) run in order on one PageRealm, each render given to a
+; DomPage as the browser does; the answer's size and the time of each half.
+;   rgrc -l=cpp tests/DeltaProbe.rgr -d=build/cpp -o=delta_probe.cpp
+;   <bin> <dir> <first> <last> jit rx [a directory to write the renders to]
+Import "../src/js/PageRealm.rgr"
+Import "../src/BrowserApp.rgr"
+
+class DeltaProbe {
+    sfn main:void () {
+        def dir:string (shell_arg 0)
+        ; (checked with a window as tall as most of the page: what is out of
+        ; it is not in the display list)
+        def check:boolean ((shell_arg_cnt) > 6)
+        def tall:double 752.0
+        if check {
+            tall = 6000.0
+        }
+        def whole (new BrowserApp())
+        whole.setPageSize(1280.0 tall)
+        def i:int (unwrap (str2int (shell_arg 1)))
+        def last:int (unwrap (str2int (shell_arg 2)))
+        def pr (new PageRealm())
+        pr.jit = (unwrap (str2int (shell_arg 3)))
+        pr.rx = (unwrap (str2int (shell_arg 4)))
+        pr.base = (PageRealm.savedRealm())
+        def app (new BrowserApp())
+        app.setPageSize(1280.0 tall)
+        def dom:DomPage app.dom
+        dom.setSize(app.pageW (app.pageHeight()))
+        def realmMs:double 0.0
+        def hostMs:double 0.0
+        def layMs:double 0.0
+        def drawMs:double 0.0
+        def bytes:int 0
+        while (i <= last) {
+            def name:string ("realm-" + (to_string i) + ".txt")
+            def req@(optional):string (read_file dir name)
+            if (null? req) {
+                print ("missing " + name)
+                return
+            }
+            def t0:double (wall_clock_ms)
+            def ans:string (pr.handle((unwrap req)))
+            def t1:double (wall_clock_ms)
+            def w (new RealmWire(ans))
+            def okf:string (w.next())
+            def render:string (w.next())
+            def h0:int dom.svgs.memo.hits
+            def m0:int dom.svgs.memo.misses
+            def r:int 0
+            def t2:double (wall_clock_ms)
+            if ((strlen render) > 0) {
+                r = (dom.take(render))
+            }
+            def t3:double (wall_clock_ms)
+            if (r == 1) {
+                app.domViewport()
+                app.domMode = true
+            }
+            if (r == 2) {
+                dom.redraw(app.pageLayout app.viewport)
+                app.domSettle()
+                app.listDirty = true
+            }
+            def t4:double (wall_clock_ms)
+            def dl (app.display())
+            def t5:double (wall_clock_ms)
+            layMs = (layMs + (t4 - t3))
+            drawMs = (drawMs + (t5 - t4))
+            if ((shell_arg_cnt) > 5) {
+                write_file (shell_arg 5) ("render-" + (to_string i) + ".json") render
+            }
+            print (name + " " + okf + " render " + (to_string (strlen render)) + " B, realm " + (to_string (to_int (t1 - t0))) + " ms, take " + (to_string (to_int (t3 - t2))) + " ms = " + (to_string r) + ", layout " + (to_string (to_int (t4 - t3))) + " ms, list " + (to_string (to_int (t5 - t4))) + " ms, kept " + (to_string (dom.svgs.memo.hits - h0)) + " built " + (to_string (dom.svgs.memo.misses - m0)))
+            if check {
+                whole.dom.off = true
+                whole.dom.setSize(whole.pageW (whole.pageHeight()))
+                if ((strlen render) > 0) {
+                    if ((whole.dom.take(render)) > 0) {
+                        whole.domViewport()
+                    }
+                }
+                def wl (whole.display())
+                def la:string ((app.pageList.toJson()) + (DomView.boxes((dom.view()) 0)))
+                def lb:string ((whole.pageList.toJson()) + (DomView.boxes((whole.dom.view()) 0)))
+                def same:string "same"
+                if (la != lb) {
+                    same = "DIFFERENT"
+                    write_file (shell_arg 5) ("a-" + (to_string i) + ".json") la
+                    write_file (shell_arg 5) ("b-" + (to_string i) + ".json") lb
+                }
+                print ("  drawn as built whole: " + same + ", " + (to_string (strlen la)) + " B; boxes moved " + (to_string dom.moved))
+            }
+            app.domBoxes = ""
+            whole.domBoxes = ""
+            realmMs = (realmMs + (t1 - t0))
+            hostMs = (hostMs + (t3 - t2))
+            bytes = (bytes + (strlen render))
+            i = (i + 1)
+        }
+        print ("total: realm " + (to_string (to_int realmMs)) + " ms, take " + (to_string (to_int hostMs)) + " ms, layout " + (to_string (to_int layMs)) + " ms, list " + (to_string (to_int drawMs)) + " ms, renders " + (to_string bytes) + " B")
+    }
+}

@@ -6,22 +6,22 @@
   "dependencies": {
     "cer": {
       "git": "https://github.com/terotests/componentengine.git",
-      "rev": "fabcc4c564a5a59a05c35167b469d3fc19934a8c",
+      "rev": "2938e98df305696c580b8303f5cc3b13deb1f2c7",
       "subdir": "cer"
     },
     "evg": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "281e2ff03f4be19e5776dfdca5779d8acb04e8c3",
+      "rev": "fdc4f20fb33a8854855b8286c9e19a11b340263e",
       "subdir": "storm"
     },
     "image": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "281e2ff03f4be19e5776dfdca5779d8acb04e8c3",
+      "rev": "fdc4f20fb33a8854855b8286c9e19a11b340263e",
       "subdir": "image"
     },
     "rangerdom": {
       "git": "https://github.com/terotests/RangerDOM.git",
-      "rev": "0f13ef789ce7394f836d9c919c7407463243f242"
+      "rev": "4436cd8e5d5e7affdf83e541a0dff86b5670cd0d"
     }
   }
 }
