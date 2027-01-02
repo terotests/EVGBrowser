@@ -47,6 +47,11 @@ pub struct RealmStyle {
     /// by their ids
     last: HashMap<String, Rc<RefCell<JsonValue>>>,
     out: String,
+    /// the browser's layout of a render tree, asked while a script runs
+    /// (set_layout_fn): a size read after a change is laid out at once, as
+    /// in a browser's forced layout. None: the host has no layout (a Web
+    /// Worker), and webapi.js keeps the boxes of the last step
+    layout_fn: Option<Box<dyn Fn(String) -> String>>,
 }
 
 /// DomStyle's node numbers start above webapi.js's (its delta serial)
@@ -54,17 +59,52 @@ pub struct RealmStyle {
 
 impl RealmStyle {
     pub fn new() -> RealmStyle {
-        RealmStyle { style: Rc::new(RefCell::new(DomStyle::new())), serial: 1000000000, valid: 1000000000, wrote: 0, named: 0, patched: 0, last: HashMap::new(), out: String::new() }
+        RealmStyle { style: Rc::new(RefCell::new(DomStyle::new())), serial: 1000000000, valid: 1000000000, wrote: 0, named: 0, patched: 0, last: HashMap::new(), out: String::new(), layout_fn: None }
+    }
+
+    /// a new page: everything but the host's layout function
+    pub fn reset(&mut self) {
+        self.style = Rc::new(RefCell::new(DomStyle::new()));
+        self.serial = 1000000000;
+        self.valid = 1000000000;
+        self.wrote = 0;
+        self.named = 0;
+        self.patched = 0;
+        self.last = HashMap::new();
+        self.out = String::new();
+    }
+
+    /// the browser's layout: the render tree (what changed) in, the boxes
+    /// that moved out, "!" when the browser lacks a node the tree names
+    pub fn set_layout_fn(&mut self, f: Box<dyn Fn(String) -> String>) {
+        self.layout_fn = Some(f);
+    }
+
+    pub fn has_layout(&self) -> bool {
+        self.layout_fn.is_some()
     }
 
     /// the page's __hostSync (PageRealm sets it, Vm::set_host_sync_fn):
-    /// DomStyle's requests (U+0001 'S'); anything else (a forced layout,
-    /// which this host does not do) gets ""
-    pub fn call(&self, request: String) -> String {
+    /// DomStyle's requests (U+0001 'S'); anything else is a forced layout:
+    /// the render tree goes to the browser (its DomStyle nodes written out,
+    /// as at the end of a step), "" when the host has no layout
+    pub fn call(&mut self, request: String) -> String {
         if DomStyle::mine(&request) {
             return self.style.borrow_mut().call(&request);
         }
-        String::new()
+        if self.layout_fn.is_none() {
+            return String::new();
+        }
+        let json: String = self.expand(request);
+        let mut out: String = String::new();
+        if let Some(f) = &self.layout_fn {
+            out = f(json);
+        }
+        if out == "!" {
+            // (the page comes again whole: every node written out)
+            self.again();
+        }
+        out
     }
 
     /// the browser lost what it kept: every node is written whole again
