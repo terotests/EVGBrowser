@@ -509,8 +509,19 @@ class RealmCheck {
         this.check("and its page is the same" ((la == lb) && ((indexOf la "rgb(0,0,170)") >= 0) && ((indexOf la "rgb(170,0,0)") >= 0)))
     }
 
+    ; searches are answered from the host's table of the elements once the
+    ; page has made a few large ones; each is made in webapi.js too
+    fn searches:void () {
+        def app:BrowserApp (this.open("<div id=box></div><script>1</script>"))
+        app.tick(20.0)
+        this.drive(app)
+        def got:string (this.pageEval("(function () { __webdom.nodesCheck(true); var box = document.getElementById('box'), r = 11, out = []; function rnd(n) { r = (r * 1103515245 + 12345) % 2147483648; return Math.floor(r / 65536) % n; } var h = ''; for (var i = 0; i < 300; i++) h += '<div class=\"c' + (i % 7) + ' d' + (i % 3) + '\" data-n=' + (i % 5) + '><i></i><b title=\"T ' + (i % 4) + '\">x</b></div>'; box.innerHTML = h; var sels = ['.c1.d2', 'div > b', '[data-n=\"3\"] i', '#k5', 'i + b[title$=\"2\"]', '.c3 ~ .c4', 'b[title~=T], .c6', '[data-m]', 'B', 'div div b', '[title^=\"T 1\"]', '[data-n|=\"1\"]', 'p']; for (i = 0; i < 260; i++) { var k = box.children, a = k[rnd(k.length)], b = k[rnd(k.length)], w = rnd(9); if (w === 0) a.className = 'c' + rnd(7); else if (w === 1) a.removeAttribute('data-n'); else if (w === 2) a.setAttribute('data-m', i); else if (w === 3) a.id = 'k' + rnd(9); else if (w === 4) box.insertBefore(a, b); else if (w === 5 && a !== b) b.appendChild(a); else if (w === 6) { a.remove(); if (a.firstElementChild) a.firstElementChild.className = 'c1 d2'; if (rnd(2)) box.appendChild(a); } else if (w === 7) a.innerHTML = '<p>t<b title=T></b></p><i>u</i>'; else if (a !== b) box.replaceChild(document.createElement('div'), a); document.querySelectorAll(sels[i % sels.length]); if (i % 9 === 0) box.querySelector(sels[rnd(sels.length)]); } var n = __webdom.nodesCheck(); return n.bad.join('; ') + '|' + (n.checked > 200) + '|' + n.told; })()"))
+        this.check(("searches of the host's table find what webapi.js does (" + got + ")") (got == "|true|1"))
+    }
+
     fn run:void () {
         this.basics()
+        this.searches()
         this.madeAhead()
         this.fetching()
         this.react()
