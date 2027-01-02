@@ -1576,6 +1576,7 @@ static int run(int argc, char** argv) {
   app->setSamplesBase(opt.samples);
   app->setScriptsEnabled(opt.scripts && realm.available());
   app->setDomRender(realm.available());
+  app->setRealmFirst(realm.available());
   if (opt.open || std::getenv("EVG_OPEN")) app->setAllowlistEnabled(false);
   if (!opt.allow.empty()) app->setAllowedSites(app->allowedSitesText() + "," + opt.allow);
   host->startAt(winW, winH, false, opt.url);

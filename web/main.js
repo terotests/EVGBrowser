@@ -30,6 +30,7 @@ const params = new URLSearchParams(location.search);
 const coarse = matchMedia("(pointer: coarse)").matches;
 const host = new mod.BrowserHost();
 const app = host.browser;
+app.setRealmFirst(true);
 if (params.get("images") === "0") app.setImagesEnabled(false);
 if (params.get("js") === "0") app.setScriptsEnabled(false);
 // ?open=1: no allowlist (locally with `EVG_OPEN=1 npm run serve`, whose
