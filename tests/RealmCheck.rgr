@@ -412,6 +412,34 @@ class RealmCheck {
         this.check("an animation that ends: not settled" ((app2.realmOnlyAnimates()) == false))
     }
 
+    ; A host that shows the page to nobody (setSettle): the page's timers
+    ; run without the wait, and it is done though something moves for ever.
+    fn settling:void () {
+        def page:string "<p id=o>0</p><p id=t></p><script>var n = 0; (function f() { document.getElementById('o').textContent = 'n' + n; if (n++ < 4) setTimeout(f, 400); })(); setInterval(function () { document.getElementById('t').style.width = (10 + Date.now() % 50) + 'px'; }, 100); setTimeout(function () { window.late = 1; }, 60000);</script>"
+        def app (this.open(page))
+        this.check("settle: not asked, the timers wait" ((indexOf (this.bodyText(app)) "n4") < 0))
+        app.setSettle(500.0)
+        this.check("settle: not done yet" ((app.isSettled()) == false))
+        this.drive(app)
+        this.check("settle: done, by the count of steps" (app.isSettled()))
+        this.check("settle: the chain of timers ran" ((indexOf (this.bodyText(app)) "n4") >= 0))
+        this.check("settle: a minute's timer did not" ((this.pageEval("String(window.late)")) == "undefined"))
+        ; a click starts more work: not done, then done again
+        app.realmEvent("{\"type\":\"move\"}")
+        this.check("settle: an event to send is work" ((app.isSettled()) == false))
+        this.drive(app)
+        this.check("settle: done again" (app.isSettled()))
+        ; a fetch: the page is done after its answer
+        def app3 (this.open("<p id=o>a</p><script>setTimeout(function () { fetch('b.txt').then(function (r) { return r.text(); }).then(function (t) { document.getElementById('o').textContent = t; }); }, 450);</script>"))
+        app3.setSettle(500.0)
+        this.drive(app3)
+        def q:[string] (this.nextReq(app3))
+        this.check("settle: the fetch is asked for" (((array_length q) > 2) && ((indexOf (itemAt q 2) "b.txt") >= 0)))
+        app3.deliver((this.reqId(q)) 200 "https://example.com/a/b.txt" "text/plain" "answered")
+        this.drive(app3)
+        this.check("settle: done with the answer shown" ((app3.isSettled()) && ((indexOf (this.bodyText(app3)) "answered") >= 0)))
+    }
+
     ; a length to a hundredth (C++ writes a whole double in two digits)
     fn px:string (v:double) {
         def h:int (to_int (v * 100.0 + 0.5))
@@ -528,6 +556,7 @@ class RealmCheck {
         this.view()
         this.scrolling()
         this.endless()
+        this.settling()
         ; (the C++ build's only, which is run with an argument: Ranger's
         ; JavaScript has no \u{2} in a Rust literal, which parts what the
         ; realm and DomStyle send each other)

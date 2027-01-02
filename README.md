@@ -85,9 +85,18 @@ build/evg-browser about:demo --screenshot demo.png    # render headless, then ex
 Mouse, wheel, drag-to-scroll, the mouse's back/forward buttons, Alt+←/→,
 Ctrl+L (address field), Ctrl+R, Ctrl+T / Ctrl+W / Ctrl+Tab (tabs), Ctrl+V in fields, Ctrl+Q. Only `http` and
 `https` are fetched, also after redirects; responses are capped at 8 MB;
-pages in Latin-1 are converted to UTF-8. Fonts are looked for in the usual
+pages in Latin-1 are converted to UTF-8. One thread has all the transfers
+(curl_multi), so requests to a host share its connections, and HTTP/2 is used
+where the server has it. Fonts are looked for in the usual
 Linux, macOS and Windows places, or in `EVG_FONT_DIR` (`sans.ttf`,
 `sans-bold.ttf`, `mono.ttf`, `mono-bold.ttf`, `emoji.ttf`).
+
+`--screenshot` does not wait in real time. While nothing is on its way from
+the network, the page's clock (timers, `Date`, CSS animations) jumps to its
+next timer, and the picture is taken when the page has not changed for 0.5 s
+of its own time (`--settle MS`). What moves for ever, an endless animation or
+a ticker, does not hold it back. A window always keeps real time. The idea is
+Blood Browser's "settled" (github.com/context-dot-dev/blood-browser).
 
 If clicks land in the wrong place (a Retina screen with an SDL build that
 reports the mouse in pixels), `EVG_MOUSE_SCALE=2` fixes the ratio and
