@@ -1615,16 +1615,16 @@ class BrowserApp extends EvgApp {
 
     ; The page as the realm has it now: its render tree (all of it, or what
     ; changed), drawn with RangerDOM's view.
-    fn showRender:void (json:string) {
+    fn showRender:int (json:string) {
         dom.setSize(pageW (this.pageHeight()))
         def r:int (dom.take(json))
         if (r < 0) {
             ; it named what this side no longer keeps: the whole page next
             domWhole = true
-            return
+            return r
         }
         if ((r == 0) && domMode) {
-            return
+            return r
         }
         if (domMode == false) {
             ; the converted document's fields and focus are gone
@@ -1638,12 +1638,37 @@ class BrowserApp extends EvgApp {
             this.domSettle()
             listDirty = true
             renderCount = (renderCount + 1)
-            return
+            return r
         }
         domMode = true
         firstDue = false
         this.domViewport()
         renderCount = (renderCount + 1)
+        return r
+    }
+
+    ; A layout the page's script asked for while it runs (a size read
+    ; after a change): its render tree laid out and drawn as at the end of
+    ; a step, and the boxes that moved go back at once ("!": the page
+    ; sends itself whole).
+    fn realmLayout:string (json:string) {
+        if (realmBusy == false) {
+            return ""
+        }
+        def r:int (this.showRender(json))
+        if (r < 0) {
+            ; (it comes whole now)
+            domWhole = false
+            return "!"
+        }
+        frameDirty = true
+        if ((strlen domBoxes) > 0) {
+            def out:string domBoxes
+            domBoxes = ""
+            domMoved = false
+            return out
+        }
+        return "{\"~\":1,\"set\":{},\"gone\":[]}"
     }
 
     ; The realm's page laid out in the page's place; its boxes go back to

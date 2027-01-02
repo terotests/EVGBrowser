@@ -19,6 +19,11 @@ class RealmCheck {
     ; the realms are made before the start request, from `base`
     def ahead:boolean false
     def base:string ""
+    ; the realms of the pages opened lay the page out through the browser
+    ; when a script reads a size (RealmStyle.set_layout_fn), as the SDL
+    ; host's do
+    def syncOn:boolean false
+    def layoutApp:BrowserApp (new BrowserApp())
 
     fn check:void (name:string ok:boolean) {
         if ok {
@@ -44,6 +49,12 @@ class RealmCheck {
                 realm.rx = (PageRealm.envInt("EVG_RX"))
                 if (rxForced >= 0) {
                     realm.rx = rxForced
+                }
+                if syncOn {
+                    layoutApp = app
+                    realm.style.set_layout_fn((fn:string (t:string) {
+                        return (layoutApp.realmLayout(t))
+                    }))
                 }
                 if ahead {
                     realm.base = base
@@ -272,6 +283,18 @@ class RealmCheck {
         this.drive(app)
         def nav:[string] (this.nextReq(app))
         this.check("react: a link goes through the page to the browser" (((itemAt nav 1) == "page") && ((itemAt nav 2) == "https://example.com/toinen")))
+    }
+
+    ; A size a script reads after a change is laid out then, by the
+    ; browser (a browser's forced layout), not taken from the last step
+    fn forcedLayout:void () {
+        syncOn = true
+        def app:BrowserApp (this.open("<div id=b style='width:120px;height:30px'></div><div style='display:grid;grid-template-columns:50px 70px'><i></i><i id=c></i></div><script>var b = document.getElementById('b'); b.style.width = '200px'; document.body.setAttribute('data-w', b.offsetWidth + ' ' + document.getElementById('c').offsetWidth); b.style.width = '90px'; document.body.setAttribute('data-w2', String(b.getBoundingClientRect().width));</script>"))
+        syncOn = false
+        this.drive(app)
+        this.check("forced layout: a size read while the script runs is laid out then" ((this.pageEval("document.body.getAttribute('data-w')")) == "200 70"))
+        this.check("forced layout: and again after the next change" ((this.pageEval("document.body.getAttribute('data-w2')")) == "90"))
+        this.check("forced layout: the page drawn is the page's last" ((this.pageEval("String(document.getElementById('b').offsetWidth)")) == "90"))
     }
 
     ; RangerDOM's view in the browser: boxes back to the page, what changed
@@ -611,6 +634,7 @@ class RealmCheck {
         this.fetching()
         this.react()
         this.view()
+        this.forcedLayout()
         this.scrolling()
         this.endless()
         this.settling()
