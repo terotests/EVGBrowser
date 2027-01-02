@@ -557,6 +557,16 @@ class RealmCheck {
         this.check(("searches of the host's table find what webapi.js does (" + got + ")") (got == "|true|1"))
     }
 
+    ; The host's tree after changes of every kind is the page's, and what it
+    ; draws from it is what webapi.js draws alone (rxCheck)
+    fn treeChanges:void () {
+        def app:BrowserApp (this.open("<div id=box></div><script>1</script>"))
+        app.tick(20.0)
+        this.drive(app)
+        def got:string (this.pageEval("(function () { var r = 5, bad = ''; function rnd(n) { r = (r * 1103515245 + 12345) % 2147483648; return Math.floor(r / 65536) % n; } var st = document.createElement('style'); st.textContent = 'li:nth-child(odd){color:#a00}li + .b{color:#0a0}.a ~ .c{padding:2px}.a > b{color:#00a}[data-m] i{color:#a0a}[data-n=\"2\"]{margin:1px}.w:has(.c b){background:#eee}p:empty{height:9px}.c:last-child{background:#0aa}:is(.a,.b):not([data-m]) u{color:#880}.w .w i{top:1px}b:first-of-type{width:9px}[style*=red]{border:1px solid #000}'; document.head.appendChild(st); __webdom.rsx(true); __webdom.rx(true); __webdom.rxCheck(true); var box = document.getElementById('box'), out = [], hosts = []; function one(n) { var t = ['div', 'li', 'p', 'b', 'i', 'u', 'span', 'svg', 'td', 'input'][rnd(10)], e = t === 'svg' ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : document.createElement(t); if (rnd(2)) e.setAttribute('class', ['a', 'b', 'c', 'w', 'a b'][rnd(5)]); if (rnd(3) === 0) e.style.color = 'red'; if (n > 0 && t !== 'input') for (var k = rnd(4); k > 0; k--) e.appendChild(rnd(3) ? one(n - 1) : document.createTextNode(rnd(4) ? 't' + rnd(50) : '')); return e; } function all() { return Array.from(box.querySelectorAll('*')); } for (var s = 0; s < 120; s++) { for (var k = 0; k < 3; k++) { var l = all(), a = l.length ? l[rnd(l.length)] : box, b = l.length ? l[rnd(l.length)] : box, w = rnd(15); if (l.length < 12) { box.appendChild(one(3)); continue; } if (w === 0) a.className = ['a', 'b', 'c', 'w', ''][rnd(5)]; else if (w === 1) a.setAttribute('data-m', s); else if (w === 2) a.removeAttribute('data-m'); else if (w === 3) a.setAttribute('data-n', rnd(4)); else if (w === 4) a.remove(); else if (w === 5 && !a.contains(b) && b.localName !== 'input') b.insertBefore(a, b.firstChild); else if (w === 6) a.style.width = rnd(90) + 'px'; else if (w === 7) a.removeAttribute('style'); else if (w === 8 && b.parentNode) b.parentNode.insertBefore(one(2), b); else if (w === 9) { if (a.firstChild && a.firstChild.nodeType === 3) a.firstChild.data = rnd(3) ? 'x' + s : ''; } else if (w === 10) a.textContent = rnd(2) ? 'y' + s : ''; else if (w === 11) { out.push(a); a.remove(); var o = out[rnd(out.length)]; o.className = 'c'; if (!o.contains(box)) box.appendChild(o); } else if (w === 12) a.innerHTML = '<b>q</b>z<i class=c></i>'; else if (w === 13 && /^(div|span|p)$/.test(a.localName) && hosts.length < 6 && !a.shadowRoot) { a.attachShadow({ mode: 'open' }).innerHTML = '<b>s</b><slot name=n>d</slot><div><slot></slot></div><slot name=n></slot>'; hosts.push(a); } else if (w === 14 && hosts.length) { var h = hosts[rnd(hosts.length)], sr = h.shadowRoot, sl = sr.querySelectorAll('slot'); var y = rnd(4); if (y === 0 && h.firstElementChild) h.firstElementChild.setAttribute('slot', rnd(2) ? 'n' : ''); else if (y === 1 && sl.length) sl[rnd(sl.length)].setAttribute('name', rnd(2) ? 'n' : ''); else if (y === 2) sr.appendChild(one(2)); else if (sr.firstChild) sr.removeChild(sr.firstChild); } } __renderDelta(); var c = JSON.parse(__webdom.rxCheck()), t = __webdom.treeCheck(); if (c.bad.length || t !== 'same') { bad = 'step ' + s + ' ' + t + ' ' + c.bad.join(' ; ').slice(0, 300) + box.innerHTML; break; } } return bad + '|' + (c.n.rx > 100); })()"))
+        this.check(("the host's tree after 360 changes, and its page (" + got + ")") (got == "|true"))
+    }
+
     ; a host that runs the realm beside it: the request goes out before the
     ; app draws the page as it arrived
     fn requestFirst:void () {
@@ -599,6 +609,7 @@ class RealmCheck {
         ; realm and DomStyle send each other)
         if ((shell_arg_cnt) > 0) {
             this.sameStyle()
+            this.treeChanges()
         }
         print ("realm (jit " + (to_string jit) + "): passed " + (to_string passes) + ", failed " + (to_string fails))
     }
