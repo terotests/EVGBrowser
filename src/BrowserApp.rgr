@@ -2345,7 +2345,10 @@ class BrowserApp extends EvgApp {
             imageRebuildMs = (imageRebuildMs + dtMs)
             ; pictures still on their way are waited for, so that one layout
             ; serves them all; after the last one there is nothing to wait for
-            if ((imageRebuildMs > 250.0) || ((this.imagesOpen()) == false)) {
+            ; (the page as it arrived is not laid out again for them while the
+            ; realm draws the one that takes its place, for a while)
+            def soon:boolean ((domMode == false) && (realmFirst && ((realmState == "running") && (imageRebuildMs < 2000.0))))
+            if ((soon == false) && ((imageRebuildMs > 250.0) || ((this.imagesOpen()) == false))) {
                 imagesDirty = false
                 imageRebuildMs = 0.0
                 if hasPage {

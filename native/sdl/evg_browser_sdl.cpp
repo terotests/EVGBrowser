@@ -572,6 +572,23 @@ static void wakeLoop() {
 // host, and an HTTP/2 one carries many at a time.
 class Net {
  public:
+  // the default CA file of libcurl is there and can be read
+  static bool caFileAlone() {
+#if LIBCURL_VERSION_NUM >= 0x075700
+    static const bool ok = [] {
+      const curl_version_info_data* v = curl_version_info(CURLVERSION_NOW);
+      if (!v || v->age < CURLVERSION_TENTH || !v->cainfo || !v->capath) return false;
+      std::FILE* f = std::fopen(v->cainfo, "rb");
+      if (!f) return false;
+      std::fclose(f);
+      return true;
+    }();
+    return ok;
+#else
+    return false;
+#endif
+  }
+
   Net() : multi(curl_multi_init()) {
 #ifdef CURLPIPE_MULTIPLEX
     curl_multi_setopt(multi, CURLMOPT_PIPELINING, (long)CURLPIPE_MULTIPLEX);
@@ -718,6 +735,10 @@ class Net {
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
+    // (libcurl's OpenSSL build reads the CA file anew for every connection,
+    // 10 ms each, while a CA directory is set too, as Debian's default is;
+    // with the file alone the multi handle keeps what it read)
+    if (caFileAlone()) curl_easy_setopt(c, CURLOPT_CAPATH, nullptr);
     // web pages only: no file://, no ftp, not even after a redirect
 #if LIBCURL_VERSION_NUM >= 0x075500
     curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
@@ -1945,6 +1966,10 @@ static int run(int argc, char** argv) {
         if (rgba) {
           ow = rgba->w;
           oh = rgba->h;
+          // (no filter tried per row, and short matches: half the time of the
+          // defaults for a page's picture, its size within a tenth or so)
+          stbi_write_force_png_filter = 0;
+          stbi_write_png_compression_level = 5;
           ok = stbi_write_png(opt.screenshot.c_str(), ow, oh, 4, rgba->pixels, rgba->pitch) ? 0 : 1;
           SDL_DestroySurface(rgba);
         }
